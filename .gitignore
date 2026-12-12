@@ -1,0 +1,6 @@
+.env
+*.db
+*.db-*
+data/
+ai-transcripts/
+/signalproof
