@@ -11,6 +11,7 @@ import (
 type CreditLimiter struct {
 	mu     sync.Mutex
 	limit  int
+	window time.Duration // a clock minute; shorter in tests
 	minute int64
 	used   int
 	total  int64
@@ -19,7 +20,7 @@ type CreditLimiter struct {
 
 // NewCreditLimiter allows limit credits per clock minute.
 func NewCreditLimiter(limit int) *CreditLimiter {
-	return &CreditLimiter{limit: limit, now: time.Now}
+	return &CreditLimiter{limit: limit, window: time.Minute, now: time.Now}
 }
 
 // Acquire takes one credit, waiting for the next minute when the budget is spent.
@@ -43,7 +44,7 @@ func (l *CreditLimiter) try() time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	m := now.Unix() / 60
+	m := l.slot(now)
 	if m != l.minute {
 		l.minute, l.used = m, 0
 	}
@@ -52,26 +53,28 @@ func (l *CreditLimiter) try() time.Duration {
 		l.total++
 		return 0
 	}
-	return untilNextMinute(now)
+	return l.untilNext(now)
 }
+
+func (l *CreditLimiter) slot(t time.Time) int64 { return t.UnixNano() / int64(l.window) }
 
 // Exhaust marks the current minute as spent, after the API answered 429.
 func (l *CreditLimiter) Exhaust() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.minute, l.used = l.now().Unix()/60, l.limit
+	l.minute, l.used = l.slot(l.now()), l.limit
 }
 
 // Stats returns credits used in the current minute and in total.
 func (l *CreditLimiter) Stats() (minute int, total int64, limit int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.now().Unix()/60 != l.minute {
+	if l.slot(l.now()) != l.minute {
 		return 0, l.total, l.limit
 	}
 	return l.used, l.total, l.limit
 }
 
-func untilNextMinute(now time.Time) time.Duration {
-	return now.Truncate(time.Minute).Add(time.Minute).Sub(now) + 50*time.Millisecond
+func (l *CreditLimiter) untilNext(now time.Time) time.Duration {
+	return now.Truncate(l.window).Add(l.window).Sub(now) + l.window/1200 // +50 ms per minute against clock skew
 }

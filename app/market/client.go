@@ -94,10 +94,9 @@ func (c *Client) Get(ctx context.Context, endpoint string, params url.Values, ou
 		if status == http.StatusTooManyRequests || head.Code == http.StatusTooManyRequests {
 			c.credits.Exhaust()
 			c.log.Warn("credit limit reached, waiting for the next minute", "endpoint", endpoint)
-			if attempt < 3 {
-				continue
-			}
-			return &APIError{Code: 429, Message: head.Message}
+			// The limiter now waits for the next minute. A 429 means "later", never
+			// "failed": keep waiting until the caller's context gives up.
+			continue
 		}
 		if head.Status == "error" || status >= 400 {
 			code := head.Code

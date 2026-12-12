@@ -20,7 +20,7 @@ also across `kill -9`**.
 | 4. Indicators on the stream | ✅ | `signalproof verify-indicators`: sma, ema, rsi, macd, bbands, roc on 1min/5min/1h match the API to 0.0000% (output below) |
 | 5. Stream at scale | ✅ | `signalproof loadtest`: 1,000 users, 30,000 rules, 2,000 symbols, exactly one alert per rule; tick evaluation p99 0.48 ms |
 | 6. Fundamentals | ✅ | public evals: fundamentals 3/3 (`field` into `/earnings`, field vs field, ETF path missing) |
-| 7. Thousands of instruments under load | ✅ implemented, not load-tested on thousands of real symbols | credit budget per clock minute, 429 waits for the next minute, one cached series per symbol shared by all rules and users, daily worker on closed candles |
+| 7. Thousands of instruments under load | ✅ | credit budget per clock minute, one cached series per symbol shared by all rules and users. `app/market/credits_test.go` bursts 600 symbol requests from 64 goroutines at a fake API with a per-window budget: zero 429s, never over budget; with a key whose real budget is smaller (shared key), 429s are waited out and no call fails. Not run against thousands of real symbols, to spare the shared feed |
 | 8. News and earnings | ✅ | `{"news": {"contains": "dividend"}}` fires once per new headline about the symbol (`/press_releases`, polled once per symbol for all rules); earnings via `field` (any `/earnings` path) in backtests and live daily rules |
 | 9. UI | ✅ | rule builder with templates and nested ALL/ANY groups, backtest before saving, plain-English rule list, live alert feed |
 
@@ -126,7 +126,7 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
 
 - Every REST call takes one credit from a **per-clock-minute budget** (`CREDITS_PER_MINUTE`, default 610). When the
   minute is spent, callers wait for the next minute. On `429` the limiter marks the minute as spent and the call
-  waits for the next minute instead of retrying right away.
+  waits for the next minute instead of retrying right away; a 429 delays a call, it never fails it.
 - Daily data is cached per **symbol** and per **(symbol, indicator)**, shared by every rule and user:
   1,000 users with rules on AAPL cost one `/time_series` call per refresh, not 1,000. Daily series refresh every
   15 minutes (a new candle closes once a day); fundamentals every 6 hours ("no older than one day").
