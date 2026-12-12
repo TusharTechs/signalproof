@@ -1,5 +1,7 @@
 # SignalProof: an alert engine on Twelve Data, in Go
 
+[![ci](https://github.com/TusharTechs/signalproof/actions/workflows/ci.yml/badge.svg)](https://github.com/TusharTechs/signalproof/actions/workflows/ci.yml)
+
 Traders (and their agents) describe market events as rules; the engine watches the
 WebSocket stream and daily data and notifies each of them **exactly once per firing,
 also across `kill -9`**.
@@ -27,6 +29,7 @@ Public eval run against the deployment (`python3 run_evals.py --url https://34-2
 ```
 reachability 1/1 · validation 8/8 · crud 5/5 · daily 13/13 · fundamentals 3/3 · stream 9/9
 Level 1 (Daily data): pass, 10/10 · Level 2 (Stream): pass, 15/15
+detection latency: median 0.000 s, max 0.000 s (level 5 asks for under 1 s)
 after kill -9: restart 3/3 · Level 3 (Restart): pass, 15/15
 ```
 
@@ -35,7 +38,7 @@ after kill -9: restart 3/3 · Level 3 (Restart): pass, 15/15
 ```bash
 cp .env.example .env               # put TWELVEDATA_API_KEY in it
 go run . serve                     # http://localhost:8080
-go test -race ./...                # unit + integration tests (SQLite, restart, public daily cases offline)
+go test -race ./...                # unit, engine, restart, HTTP API and news tests; public daily cases offline
 go run . verify-indicators         # level 4: engine indicators vs the API
 go run . loadtest --url http://localhost:8080 --users 1000 --rules 30 --symbols 2000
 ```
