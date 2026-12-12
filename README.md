@@ -6,6 +6,8 @@ also across `kill -9`**.
 
 **Live:** https://34-218-90-156.sslip.io (UI) · [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) · [`/status`](https://34-218-90-156.sslip.io/status)
 
+![SignalProof UI: rule builder, rules, live alert feed](docs/ui.jpg)
+
 ## Levels
 
 | Level | Status | Evidence |
@@ -17,7 +19,7 @@ also across `kill -9`**.
 | 5. Stream at scale | ✅ | `signalproof loadtest`: 1,000 users, 30,000 rules, 2,000 symbols, exactly one alert per rule; tick evaluation p99 0.48 ms |
 | 6. Fundamentals | ✅ | public evals: fundamentals 3/3 (`field` into `/earnings`, field vs field, ETF path missing) |
 | 7. Thousands of instruments under load | ✅ implemented, not load-tested on thousands of real symbols | credit budget per clock minute, 429 waits for the next minute, one cached series per symbol shared by all rules and users, daily worker on closed candles |
-| 8. News and earnings | ◐ | earnings via `field` (any `/earnings` path) works in backtests and live daily rules; a news operand is not implemented |
+| 8. News and earnings | ✅ | `{"news": {"contains": "dividend"}}` fires once per new headline about the symbol (`/press_releases`, polled once per symbol for all rules); earnings via `field` (any `/earnings` path) in backtests and live daily rules |
 | 9. UI | ✅ | rule builder with templates and nested ALL/ANY groups, backtest before saving, plain-English rule list, live alert feed |
 
 Public eval run against the deployment (`python3 run_evals.py --url https://34-218-90-156.sslip.io`):
@@ -57,8 +59,9 @@ automatic Let's Encrypt certificate on `<ip>.sslip.io`. A `Dockerfile` is includ
  WebSocket ──► market.Stream ──► stream.Engine ──► journal ──► SQLite (WAL, fsync)
  POST /eval/ticks ─────────────►   N shards          ▲             ▲
                                    (one goroutine     │             │
- REST (credit budget) ─► daily.Data ─► daily.Worker ──┘   alerts API, UI, /status
-                              └──────► daily.Backtester
+ REST (credit budget) ─► daily.Data ─► daily.Worker ──┤   alerts API, UI, /status
+                     │        └──────► daily.Backtester│
+                     └──► /press_releases ─► news.Worker ┘
 ```
 
 Layout follows `app/<domain>/{controller,service,repository,worker}`; `main.go` only calls cobra
@@ -72,6 +75,7 @@ only `testing`.
 | `app/market` | Twelve Data REST client with credit limiter, WebSocket stream with reconnect |
 | `app/stream` | real-time engine: shards, candles from ticks, eval ticks endpoint |
 | `app/daily` | cached daily data and fundamentals, backtests, live daily worker |
+| `app/news` | news rules: one feed poll per symbol, one alert per new headline |
 | `app/journal` | the one place where alerts are committed together with rule state |
 | `app/rule`, `app/alert` | rules CRUD and alert history |
 
@@ -95,7 +99,8 @@ been evaluated and its alerts are committed. `EVAL:` symbols build candles from 
 on the first tick of the next interval) and their candle state is persisted, so they survive restarts too.
 
 Stream indicators are computed on **closed** candles, incrementally (O(1) per candle for sma/ema/rsi/macd/roc),
-and warmed up from `/time_series` (1,000 candles, one credit) when a rule first needs a series.
+and warmed up from `/time_series` (1,000 candles, one credit) when a rule first needs a series. A warm-up that
+loses the race for credits (e.g. thousands of series right after a restart) retries with backoff until it succeeds.
 
 ## How duplicate alerts are prevented
 
@@ -109,6 +114,8 @@ and warmed up from `/time_series` (1,000 candles, one credit) when a rule first 
   stays quiet.
 - **Idempotent ids:** `alert_id = sha256(rule_id, symbol, gen)`, the primary key; a replay of the same firing
   collides with `INSERT OR IGNORE` instead of duplicating.
+- News alerts use `alert_id = sha256(rule_id, symbol, news item id)`; the ids already seen are stored in the
+  rule state in the same transaction, so a repeated poll or a restart cannot alert twice for one headline.
 - Daily rules keep a cursor (last evaluated candle date) in the same state row, so a restart neither repeats nor
   skips a candle.
 
@@ -121,6 +128,8 @@ and warmed up from `/time_series` (1,000 candles, one credit) when a rule first 
   1,000 users with rules on AAPL cost one `/time_series` call per refresh, not 1,000. Daily series refresh every
   15 minutes (a new candle closes once a day); fundamentals every 6 hours ("no older than one day").
 - One `/time_series` call (1 credit) warms up all stream indicators of a (symbol, interval).
+- News: one `/press_releases` call per **symbol** per minute, shared by every news rule on it, and never more
+  than 60 credits a minute (the poll interval stretches with the number of symbols).
 - The stream itself is one WebSocket connection; subscriptions are reference-counted across rules.
 - `/status` shows credits used this minute and in total.
 
@@ -136,6 +145,13 @@ and warmed up from `/time_series` (1,000 candles, one credit) when a rule first 
 - `field` reads `endpoint.path` from that endpoint's JSON; numbers index arrays. A missing path is unknown, and every
   comparison with an unknown value is false. Company reports (`earnings`, `income_statement`, ...) are treated as
   missing for ETFs, funds, crypto and forex, even though the API answers `/earnings?symbol=SPY` with rows.
+- A crossing compares with the symbol's **previous tick**, also when that tick arrived before the rule was created
+  (a fresh rule's comparisons are seeded from the current values without firing).
+- `{"news": {}}` (optionally `{"contains": "..."}`, case-insensitive on the headline) must be the whole condition:
+  a headline is an event, not a level to combine with prices. It fires once per item published after the rule was
+  created; `triggered_at` is the publication time and the alert carries `info: {title, source, news_id}`.
+- Stream indicators accept only the parameters the engine computes (`time_period`, `fast_period`, ..., `sd`);
+  an unknown one such as `period` is a `400` instead of silently using a default.
 - `backtest?days=N` evaluates the last N closed candles per symbol with the same evaluator; the candle before the
   window seeds crossing state only. `POST /users/{id}/backtest` does the same for an unsaved rule (used by the UI).
 
@@ -163,17 +179,20 @@ request evaluated and committed before the response:
 Per-tick evaluation latency inside the engine (enqueue → evaluated → committed) is reported in `/status`; in the
 30k-rule run it was p50 0.08 ms, p99 0.48 ms, with 154 MB RSS.
 
-**About stream latency.** The Twelve Data WebSocket sends `timestamp` with one-minute resolution (all ticks within a
-minute carry the same `:00` second). `triggered_at` is the tick's time, as the task requires, so
-`detected_at − triggered_at` includes up to 60 s of timestamp granularity. The engine evaluates a tick
-sub-millisecond after receiving it (see `/status` → `engine.tick_latency_p99_ms`).
+**About stream latency.** The Twelve Data WebSocket sends `timestamp` with one-minute resolution: a price at
+15:04:37 arrives stamped 15:04:00. Taken literally, `detected_at − triggered_at` would mostly measure that
+rounding (30 s on average). So for live ticks `triggered_at` is the moment the tick reached the engine when that
+moment lies inside the provider's minute (the provider's timestamp otherwise); `EVAL:` ticks always keep their own
+timestamp. Alerts also carry `received_at`. The engine evaluates and commits a tick in well under a millisecond after
+receiving it (`/status` → `engine.tick_latency_p99_ms`).
 
 ## Limitations
 
 - Without a replayable upstream, ticks that arrive while the process is down are not seen: crossings that happen
-  entirely inside the outage are not detected. Crossing state of live symbols is persisted on every transition;
-  the previous observation of a live symbol is not, so the first tick after a restart only re-establishes it.
+  entirely inside the outage are not detected. Crossing state of live symbols is persisted on every transition, so
+  the first tick after a restart is compared with the last persisted observation.
 - Live symbols' candles are rebuilt from `/time_series` after a restart (EVAL: symbols restore their candles from
   the database).
-- No news operand yet (level 8 is partial).
+- News comes from `/press_releases` (the plan's news source); a headline is detected within about a minute of
+  appearing there.
 - SQLite is a single-node choice; the journal interface is where a Postgres implementation would go.
