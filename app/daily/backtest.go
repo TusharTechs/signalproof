@@ -53,6 +53,9 @@ func (b *Backtester) Run(ctx context.Context, r rule.Rule, days int) (BacktestRe
 	if days < 1 || days > MaxDays {
 		return BacktestResult{}, &UnsupportedError{fmt.Sprintf("days must be from 1 to %d", MaxDays)}
 	}
+	if r.Mode == condition.ModeNews {
+		return BacktestResult{}, &UnsupportedError{"news rules fire on news published after the rule is created; there is no price history to backtest"}
+	}
 	for _, spec := range r.Cond.Indicators() {
 		if spec.Interval != indicator.DailyInterval {
 			return BacktestResult{}, &UnsupportedError{fmt.Sprintf("backtest runs on daily candles, but the rule uses %s on %s: use interval 1day", spec.Name, spec.Interval)}

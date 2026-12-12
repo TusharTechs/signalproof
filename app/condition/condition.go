@@ -18,12 +18,14 @@ type Mode string
 const (
 	ModeStream Mode = "stream" // evaluated on every tick
 	ModeDaily  Mode = "daily"  // evaluated on closed daily candles
+	ModeNews   Mode = "news"   // fires once per fresh news item of a symbol
 )
 
-// Node is a parsed condition: either a group (all/any) or a comparison.
+// Node is a parsed condition: a group (all/any), a comparison, or a news watch.
 type Node struct {
 	All   []*Node
 	Any   []*Node
+	News  *News
 	Left  Operand
 	Op    string
 	Right Operand
@@ -63,6 +65,9 @@ func (c *Condition) parseNode(raw json.RawMessage, path string, depth int) (*Nod
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return nil, fmt.Errorf("%s: must be an object with \"all\", \"any\" or \"left\"/\"op\"/\"right\"", path)
+	}
+	if body, ok := obj["news"]; ok {
+		return parseNews(body, obj, path, depth)
 	}
 	for _, group := range []string{"all", "any"} {
 		body, ok := obj[group]
@@ -131,6 +136,10 @@ func (c *Condition) parseNode(raw json.RawMessage, path string, depth int) (*Nod
 
 // resolveMode decides stream vs daily and validates intervals and indicators for that mode.
 func (c *Condition) resolveMode() error {
+	if c.Root.News != nil {
+		c.Mode = ModeNews
+		return nil
+	}
 	intervals := map[string]bool{}
 	c.Walk(func(o Operand) {
 		if iv := o.Interval(); iv != "" {
@@ -221,6 +230,8 @@ type State struct {
 	// Cursor is the last observation evaluated when it is not implied by the input
 	// order, e.g. the date of the last daily candle a daily rule has seen.
 	Cursor string `json:"cursor,omitempty"`
+	// Seen holds ids of news items already alerted on (news rules only, most recent last).
+	Seen []string `json:"seen,omitempty"`
 }
 
 // Result of evaluating one tick or candle.
@@ -250,6 +261,8 @@ func (c *Condition) Evaluate(env Env, st *State) Result {
 
 func (c *Condition) eval(n *Node, env Env, st *State, values map[string]float64) bool {
 	switch {
+	case n.News != nil:
+		return false // news rules are driven by the news worker, not by prices
 	case n.All != nil:
 		ok := true
 		for _, ch := range n.All {

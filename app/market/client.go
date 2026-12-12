@@ -230,6 +230,41 @@ func (c *Client) Endpoint(ctx context.Context, endpoint, symbol string) (any, er
 	return out, nil
 }
 
+// NewsItem is one press release or news headline mentioning a symbol.
+type NewsItem struct {
+	ID     string
+	Time   time.Time
+	Title  string
+	Source string
+}
+
+// News returns the latest news items for a symbol, newest first.
+func (c *Client) News(ctx context.Context, symbol string, size int) ([]NewsItem, error) {
+	var out struct {
+		Items []struct {
+			ID       string `json:"id"`
+			Datetime string `json:"datetime"`
+			Title    string `json:"title"`
+			Source   string `json:"source"`
+		} `json:"press_releases"`
+	}
+	if err := c.Get(ctx, "press_releases", url.Values{"symbol": {symbol}, "outputsize": {strconv.Itoa(size)}}, &out); err != nil {
+		return nil, err
+	}
+	items := make([]NewsItem, 0, len(out.Items))
+	for _, it := range out.Items {
+		if it.ID == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, it.Datetime)
+		if err != nil {
+			t, _ = parseTime(it.Datetime)
+		}
+		items = append(items, NewsItem{ID: it.ID, Time: t.UTC(), Title: strings.TrimSpace(it.Title), Source: it.Source})
+	}
+	return items, nil
+}
+
 func parseTime(s string) (time.Time, error) {
 	for _, layout := range []string{time.DateTime, time.DateOnly} {
 		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {

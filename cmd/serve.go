@@ -18,6 +18,7 @@ import (
 	"signalproof/app/daily"
 	"signalproof/app/journal"
 	"signalproof/app/market"
+	"signalproof/app/news"
 	"signalproof/app/rule"
 	"signalproof/app/server"
 	"signalproof/app/store"
@@ -75,6 +76,8 @@ func serve(parent context.Context) error {
 	rules := rule.NewService(rule.NewRepository(db))
 	rules.Watch(engine)
 	rules.Watch(worker)
+	newsWorker := news.NewWorker(client, jr, time.Minute, log)
+	rules.Watch(newsWorker)
 	n, err := rules.Activate(ctx)
 	if err != nil {
 		return fmt.Errorf("load rules: %w", err)
@@ -82,10 +85,11 @@ func serve(parent context.Context) error {
 	log.Info("rules loaded", "count", n)
 	go ws.Run(ctx)
 	go worker.Run(ctx)
+	go newsWorker.Run(ctx)
 
 	alerts := alert.NewRepository(db)
 	router := server.New(log,
-		server.StatusSource{Engine: engine, Stream: ws, Daily: worker, Credits: limiter, Alerts: alerts.Count, Started: time.Now()},
+		server.StatusSource{Engine: engine, Stream: ws, Daily: worker, News: newsWorker, Credits: limiter, Alerts: alerts.Count, Started: time.Now()},
 		rule.NewController(rules, log),
 		alert.NewController(alerts, log),
 		daily.NewController(daily.NewBacktester(data), rules, log),

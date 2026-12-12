@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS alerts (
 	triggered_at TEXT NOT NULL,
 	received_at  TEXT NOT NULL DEFAULT '', -- stream alerts: when the tick reached the engine
 	detected_at  TEXT NOT NULL,
-	vals         TEXT NOT NULL
+	vals         TEXT NOT NULL,
+	info         TEXT NOT NULL DEFAULT '' -- news alerts: headline, source, item id
 );
 CREATE INDEX IF NOT EXISTS alerts_user_detected ON alerts(user_id, detected_at);
 
@@ -55,6 +56,7 @@ CREATE TABLE IF NOT EXISTS symbol_state (
 // migrations upgrade databases created by earlier versions; each is idempotent.
 var migrations = []string{
 	`ALTER TABLE alerts ADD COLUMN received_at TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE alerts ADD COLUMN info TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open opens (creating if needed) the database at path.

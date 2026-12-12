@@ -27,6 +27,7 @@ type Alert struct {
 	ReceivedAt  time.Time          `json:"-"` // stream: when the engine received the tick
 	DetectedAt  time.Time          `json:"-"`
 	Values      map[string]float64 `json:"values"`
+	Info        map[string]string  `json:"info,omitempty"` // news: title, source, news_id
 }
 
 // MarshalJSON formats times in UTC with milliseconds.
@@ -56,22 +57,33 @@ func Insert(ctx context.Context, tx *sql.Tx, alerts []Alert) error {
 	if len(alerts) == 0 {
 		return nil
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO alerts (alert_id, rule_id, user_id, symbol, triggered_at, received_at, detected_at, vals) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO alerts (alert_id, rule_id, user_id, symbol, triggered_at, received_at, detected_at, vals, info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, a := range alerts {
+		if a.Values == nil {
+			a.Values = map[string]float64{}
+		}
 		vals, err := json.Marshal(a.Values)
 		if err != nil {
 			return err
+		}
+		info := ""
+		if len(a.Info) > 0 {
+			b, err := json.Marshal(a.Info)
+			if err != nil {
+				return err
+			}
+			info = string(b)
 		}
 		received := ""
 		if !a.ReceivedAt.IsZero() {
 			received = a.ReceivedAt.UTC().Format(TimeLayout)
 		}
 		if _, err := stmt.ExecContext(ctx, a.AlertID, a.RuleID, a.UserID, a.Symbol,
-			a.TriggeredAt.UTC().Format(TimeLayout), received, a.DetectedAt.UTC().Format(TimeLayout), string(vals)); err != nil {
+			a.TriggeredAt.UTC().Format(TimeLayout), received, a.DetectedAt.UTC().Format(TimeLayout), string(vals), info); err != nil {
 			return fmt.Errorf("insert alert %s: %w", a.AlertID, err)
 		}
 	}
@@ -87,7 +99,7 @@ func NewRepository(db *sql.DB) *Repository { return &Repository{db: db} }
 // List returns a user's alerts detected at or after since, oldest first.
 func (r *Repository) List(ctx context.Context, userID string, since time.Time, limit int) ([]Alert, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT a.alert_id, a.rule_id, a.symbol, a.triggered_at, a.received_at, a.detected_at, a.vals, COALESCE(r.name, '')
+		SELECT a.alert_id, a.rule_id, a.symbol, a.triggered_at, a.received_at, a.detected_at, a.vals, a.info, COALESCE(r.name, '')
 		FROM alerts a LEFT JOIN rules r ON r.rule_id = a.rule_id
 		WHERE a.user_id = ? AND a.detected_at >= ?
 		ORDER BY a.detected_at, a.triggered_at, a.alert_id LIMIT ?`,
@@ -99,8 +111,8 @@ func (r *Repository) List(ctx context.Context, userID string, since time.Time, l
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
-		var trig, recv, det, vals string
-		if err := rows.Scan(&a.AlertID, &a.RuleID, &a.Symbol, &trig, &recv, &det, &vals, &a.RuleName); err != nil {
+		var trig, recv, det, vals, info string
+		if err := rows.Scan(&a.AlertID, &a.RuleID, &a.Symbol, &trig, &recv, &det, &vals, &info, &a.RuleName); err != nil {
 			return nil, err
 		}
 		a.UserID = userID
@@ -110,6 +122,9 @@ func (r *Repository) List(ctx context.Context, userID string, since time.Time, l
 			a.ReceivedAt, _ = time.Parse(time.RFC3339Nano, recv)
 		}
 		_ = json.Unmarshal([]byte(vals), &a.Values)
+		if info != "" {
+			_ = json.Unmarshal([]byte(info), &a.Info)
+		}
 		out = append(out, a)
 	}
 	return out, rows.Err()

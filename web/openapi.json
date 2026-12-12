@@ -78,16 +78,18 @@
         "warnings": {"type": "array", "items": {"type": "string"}}}}}}}
     },
     "schemas": {
-      "Mode": {"type": "string", "enum": ["stream", "daily"]},
+      "Mode": {"type": "string", "enum": ["stream", "daily", "news"]},
       "RuleInput": {"type": "object", "required": ["symbols", "condition"], "properties": {
         "name": {"type": "string", "maxLength": 200},
         "symbols": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "string"}, "example": ["EUR/USD", "BTC/USD"]},
         "condition": {"$ref": "#/components/schemas/Condition"}}},
       "Rule": {"allOf": [{"$ref": "#/components/schemas/RuleInput"}, {"type": "object", "properties": {"rule_id": {"type": "string"}, "user_id": {"type": "string"}, "mode": {"$ref": "#/components/schemas/Mode"}, "created_at": {"type": "string", "format": "date-time"}}}]},
-      "Condition": {"description": "A comparison, or all/any of conditions nested to any depth (32 levels).", "oneOf": [
+      "Condition": {"description": "A comparison, or all/any of conditions nested to any depth (1000 levels). A news watch must be the whole condition.", "oneOf": [
         {"type": "object", "required": ["all"], "additionalProperties": false, "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/Condition"}}}},
         {"type": "object", "required": ["any"], "additionalProperties": false, "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/Condition"}}}},
-        {"$ref": "#/components/schemas/Comparison"}]},
+        {"$ref": "#/components/schemas/Comparison"},
+        {"type": "object", "required": ["news"], "additionalProperties": false, "description": "Level 8: fire once for every news item about the symbol published after the rule was created.", "example": {"news": {"contains": "dividend"}},
+          "properties": {"news": {"type": "object", "additionalProperties": false, "properties": {"contains": {"type": "string", "description": "Optional case-insensitive filter on the headline"}}}}}]},
       "Comparison": {"type": "object", "required": ["left", "op", "right"], "additionalProperties": false, "properties": {
         "left": {"$ref": "#/components/schemas/Operand"},
         "op": {"type": "string", "enum": ["gt", "gte", "lt", "lte", "crosses_above", "crosses_below"], "description": "crosses_above: previous left <= right and now left > right (crosses_below the reverse); needs a previous observation."},
@@ -102,11 +104,13 @@
           "time_period": {"type": "integer"}}, "description": "Other keys are passed to the API as indicator parameters."}}},
         {"type": "object", "required": ["field"], "additionalProperties": false, "properties": {"field": {"type": "string", "example": "earnings.earnings.0.surprise_prc", "description": "endpoint.path into its JSON response; numbers index arrays (0 = latest report). Missing path: every comparison is false. Makes the rule daily."}}}]},
       "Alert": {"type": "object", "required": ["alert_id", "rule_id", "symbol", "triggered_at", "detected_at", "values"], "properties": {
-        "alert_id": {"type": "string", "description": "Deterministic per (rule, symbol, firing number)"},
+        "alert_id": {"type": "string", "description": "Deterministic per (rule, symbol, firing number); for news per (rule, symbol, news item)"},
         "rule_id": {"type": "string"}, "rule_name": {"type": "string"}, "symbol": {"type": "string"},
-        "triggered_at": {"type": "string", "format": "date-time", "description": "Time of the tick or candle that fired"},
+        "triggered_at": {"type": "string", "format": "date-time", "description": "Time of the tick or candle that fired; for news the publication time"},
+        "received_at": {"type": "string", "format": "date-time", "description": "Stream alerts: when the tick reached the engine (WebSocket timestamps are minute-granular)"},
         "detected_at": {"type": "string", "format": "date-time"},
-        "values": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Operand values at the moment of firing"}}}
+        "values": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Operand values at the moment of firing"},
+        "info": {"type": "object", "additionalProperties": {"type": "string"}, "description": "News alerts: title, source, news_id"}}}
     }
   }
 }

@@ -12,6 +12,7 @@ import (
 
 	"signalproof/app/daily"
 	"signalproof/app/market"
+	"signalproof/app/news"
 	"signalproof/app/stream"
 	"signalproof/web"
 )
@@ -26,6 +27,7 @@ type StatusSource struct {
 	Engine  *stream.Engine
 	Stream  *market.Stream
 	Daily   *daily.Worker
+	News    *news.Worker
 	Credits *market.CreditLimiter
 	Alerts  func(ctx context.Context) (int64, error)
 	Started time.Time
@@ -67,6 +69,7 @@ func (s StatusSource) snapshot(ctx context.Context) gin.H {
 		"stream":   s.Stream.Status(),
 		"engine":   s.Engine.Stats(),
 		"daily":    s.Daily.Stats(),
+		"news":     s.News.Stats(),
 		"credits":  gin.H{"used_this_minute": minute, "limit_per_minute": limit, "used_total": total},
 		"alerts":   alerts,
 		"quotes":   s.Engine.Quotes(),

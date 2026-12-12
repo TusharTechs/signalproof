@@ -95,6 +95,7 @@ func (j *Journal) States(ctx context.Context) (map[Key]condition.State, error) {
 // Clone deep-copies a state so it can be persisted while evaluation continues.
 func Clone(st *condition.State) condition.State {
 	c := *st
+	c.Seen = append([]string(nil), st.Seen...)
 	if len(st.Prev) > 0 {
 		c.Prev = make(map[int]*condition.Pair, len(st.Prev))
 		for k, v := range st.Prev {

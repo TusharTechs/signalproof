@@ -159,3 +159,23 @@ func TestValidationErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestNewsCondition(t *testing.T) {
+	c, err := Parse([]byte(`{"news": {"contains": "Dividend"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != ModeNews || !c.Root.News.Matches("Microsoft announces quarterly dividend") || c.Root.News.Matches("New CEO") {
+		t.Fatalf("mode %s, filter wrong", c.Mode)
+	}
+	for _, bad := range []string{
+		`{"all": [{"news": {}}]}`,
+		`{"news": {}, "left": {"price": {}}}`,
+		`{"news": {"title": "x"}}`,
+		`{"news": "dividend"}`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("Parse(%s) succeeded, want error", bad)
+		}
+	}
+}
