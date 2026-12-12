@@ -23,7 +23,7 @@ import (
 )
 
 // warmupBars is how many candles are requested from /time_series to warm indicators.
-const warmupBars = 500
+const warmupBars = 1000
 
 // Warmer fetches historical candles for indicator warm-up.
 type Warmer interface {
