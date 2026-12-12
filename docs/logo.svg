@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="SignalProof logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#37e2b0"/>
+      <stop offset="1" stop-color="#7c6cff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.2" r="0.9">
+      <stop offset="0" stop-color="#16263a"/>
+      <stop offset="1" stop-color="#0a0f17"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="32" fill="url(#glow)"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="30.5" fill="none" stroke="url(#g)" stroke-opacity=".35" stroke-width="3"/>
+  <path d="M18 78 L42 78 L52 40 L66 96 L76 62 L90 62" fill="none" stroke="url(#g)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="102" cy="62" r="10" fill="#37e2b0"/>
+  <circle cx="102" cy="62" r="17" fill="none" stroke="#37e2b0" stroke-opacity=".35" stroke-width="3"/>
+</svg>

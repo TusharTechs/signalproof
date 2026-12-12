@@ -1,12 +1,33 @@
-# SignalProof: an alert engine on Twelve Data, in Go
+<p align="center">
+  <img src="docs/banner.svg" alt="SignalProof: exactly-once market alerts on Twelve Data, in Go" width="100%">
+</p>
 
-[![ci](https://github.com/TusharTechs/signalproof/actions/workflows/ci.yml/badge.svg)](https://github.com/TusharTechs/signalproof/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/TusharTechs/signalproof/actions/workflows/ci.yml"><img src="https://github.com/TusharTechs/signalproof/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27">
+  <img src="https://img.shields.io/badge/tests-123%20%C2%B7%2091%25%20coverage-2fd99a" alt="123 tests, 91% coverage">
+  <img src="https://img.shields.io/badge/public%20evals-25%2F25-2fd99a" alt="public evals 25/25">
+  <img src="https://img.shields.io/badge/MCP-2025--06--18-7c6cff" alt="MCP 2025-06-18">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+| | |
+| --- | --- |
+| **Live app** | [34-218-90-156.sslip.io](https://34-218-90-156.sslip.io) (UI: rule builder, live chart, backtests, alerts, agent panel) |
+| **AI agents (MCP)** | `https://34-218-90-156.sslip.io/mcp`, one line: `claude mcp add --transport http signalproof https://34-218-90-156.sslip.io/mcp` |
+| **API reference** | [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) (OpenAPI 3.1; a test keeps it in step with every route) |
+| **Live status** | [`/status`](https://34-218-90-156.sslip.io/status): credits per budget, tick latency p50/p99, rules, alerts |
+| **Guide for LLMs** | [`/llms.txt`](https://34-218-90-156.sslip.io/llms.txt) |
+| **Design** | [docs/DESIGN.md](docs/DESIGN.md): promises, decisions and the alternatives that lost, exactly-once crash point by crash point |
+| **Download** | [Latest release](https://github.com/TusharTechs/signalproof/releases/latest): static binaries for Linux and macOS, no dependencies |
+
+**Contents:** [Levels](#levels) · [Run it](#run-it) · [Architecture](#architecture) · [Project structure](#project-structure) ·
+[Built with](#built-with) · [Duplicate alerts](#how-duplicate-alerts-are-prevented) · [Credits](#how-credits-are-spent) ·
+[Rule semantics](#rule-semantics) · [Tests](#tests) · [Measurements](#measurements) · [Limitations](#limitations)
 
 Traders (and their agents) describe market events as rules; the engine watches the
 WebSocket stream and daily data and notifies each of them **exactly once per firing,
 also across `kill -9`**.
-
-**Live:** https://34-218-90-156.sslip.io (UI) · [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) · [`/status`](https://34-218-90-156.sslip.io/status)
 
 **AI agents:** the engine is also an **MCP server**. Connect any agent with one line and manage alerts in plain words:
 
@@ -74,15 +95,50 @@ retries for up to 10 s, so a client never sees a `502` during a `kill -9` demo. 
 
 ## Architecture
 
+```mermaid
+flowchart LR
+  subgraph TWELVE["Twelve Data"]
+    WS["WebSocket<br/>quotes/price"]
+    REST["REST<br/>time_series, indicators,<br/>fundamentals, press_releases"]
+  end
+  subgraph Clients
+    UI["Web UI"]
+    API["REST clients<br/>and graders"]
+    AG["AI agents<br/>Claude Code, Cursor"]
+  end
+  subgraph CORE["SignalProof (one Go binary)"]
+    HTTP["gin router<br/>rules, alerts, backtest,<br/>eval/ticks, status"]
+    MCP["MCP server<br/>/mcp, 6 tools"]
+    RULES["rule service<br/>condition tree"]
+    ENG["stream engine<br/>N shards, candles,<br/>incremental indicators"]
+    DW["daily worker<br/>and backtester"]
+    NW["news worker"]
+    CR["credit limiter<br/>budgets per minute"]
+    J["journal<br/>alert + state,<br/>one transaction"]
+  end
+  DB[("SQLite<br/>WAL, fsync")]
+
+  UI --> HTTP
+  API --> HTTP
+  AG --> MCP
+  MCP --> RULES
+  HTTP --> RULES
+  RULES -- "watchers" --> ENG & DW & NW
+  HTTP -- "EVAL ticks" --> ENG
+  WS --> ENG
+  CR --> REST
+  ENG -- "warm-up" --> CR
+  DW --> CR
+  NW --> CR
+  ENG & DW & NW --> J --> DB
+  RULES --> DB
+  HTTP -- "alert history" --> DB
 ```
-                 ┌────────────── rules API (gin) ───────────────┐
- WebSocket ──► market.Stream ──► stream.Engine ──► journal ──► SQLite (WAL, fsync)
- POST /eval/ticks ─────────────►   N shards          ▲             ▲
-                                   (one goroutine     │             │
- REST (credit budget) ─► daily.Data ─► daily.Worker ──┤   alerts API, UI, /status
-                     │        └──────► daily.Backtester│
-                     └──► /press_releases ─► news.Worker ┘
-```
+
+A tick takes one path: the shard that owns the symbol updates its candles and indicators, evaluates only the rules
+on that symbol, and commits the alerts **together with** the rules' new state before it publishes either. That one
+transaction is why a `kill -9` at any moment can neither lose nor repeat an alert
+([crash points](#how-duplicate-alerts-are-prevented)).
 
 Layout follows `app/<domain>/{controller,service,repository,worker}`; `main.go` only calls cobra
 (`serve`, `verify-indicators`, `loadtest`); `gin.New()` with an explicit middleware chain; `log/slog`; tests use
@@ -104,6 +160,55 @@ only `testing`.
 line in `condition/operator.go`; a new stream indicator is one factory in `indicator/stream.go`. Validation
 messages, mode detection (stream vs daily) and evaluation pick them up without other changes.
 
+## Project structure
+
+```
+signalproof/
+├── main.go                 cobra entry point
+├── cmd/                    serve · verify-indicators (level 4) · loadtest (level 5)
+├── app/
+│   ├── condition/          rule tree: operand and operator registries, evaluation, crossings
+│   ├── indicator/          stream indicators (sma, ema, rsi, macd, bbands, roc) and the API's catalogue
+│   ├── stream/             real-time engine: shards, candles from ticks, /eval/ticks, /history
+│   ├── daily/              cached daily data and fundamentals, backtests, live daily worker
+│   ├── news/               news rules on /press_releases
+│   ├── market/             Twelve Data REST client, credit limiter, WebSocket with reconnect
+│   ├── journal/            alerts and rule state committed in one transaction
+│   ├── rule/  alert/       rules CRUD, alert history
+│   ├── agent/              MCP server, llms.txt, agent activity feed
+│   ├── server/             router, middleware, /status
+│   ├── store/              SQLite: schema, migrations, durable settings
+│   └── httpx/              JSON decoding and errors shared by controllers
+├── web/                    the UI (one embedded page) and openapi.json
+├── deploy/                 deploy.sh (systemd + Caddy, automatic HTTPS), service unit
+├── docs/                   DESIGN.md, screenshot, logo
+└── .github/workflows/      CI: gofmt, vet, go test -race
+```
+
+Each `app/<domain>` keeps the same shape, `controller` (HTTP), `service`, `repository` (SQLite) and `worker`
+(background loop), and its tests sit next to it.
+
+## Built with
+
+| | |
+| --- | --- |
+| **Language and runtime** | Go 1.27, one static binary (`CGO_ENABLED=0`), about 19 MB |
+| **HTTP** | [gin](https://github.com/gin-gonic/gin) with an explicit middleware chain; `log/slog` structured logs |
+| **CLI** | [cobra](https://github.com/spf13/cobra): `serve`, `verify-indicators`, `loadtest` |
+| **Storage** | SQLite through [modernc.org/sqlite](https://gitlab.com/cznic/sqlite) (pure Go), WAL with `synchronous=FULL` |
+| **Market data** | Twelve Data WebSocket `quotes/price`; REST `time_series`, 102 technical indicators, `earnings`, `statistics` and other fundamentals, `press_releases` |
+| **Streaming** | [gorilla/websocket](https://github.com/gorilla/websocket) with reconnect and resubscribe |
+| **AI agents** | [Model Context Protocol](https://modelcontextprotocol.io) 2025-06-18, Streamable HTTP, written from the spec without an SDK |
+| **UI** | one HTML page, no build step: canvas charts, SVG timelines, no framework |
+| **Hosting** | AWS EC2 Graviton (t4g.small), systemd `Restart=always`, Caddy with Let's Encrypt |
+| **Quality** | GitHub Actions (gofmt, vet, `go test -race`), golangci-lint, an independent reference model for the engine |
+
+**AI tools.** SignalProof was built with [Claude Code](https://claude.com/claude-code) (Claude Opus 5.5) as the pair
+programmer: design, implementation, tests, the HTTP fuzzer and the reference model, deployment and reviews. The AI
+transcripts are submitted with the project, as the rules ask. The other direction matters too: SignalProof is
+itself a tool for AI, so an agent such as Claude Code can create, backtest and manage alerts through
+MCP (the one-line setup is at the top of this page).
+
 ## How rules are found for a tick
 
 Symbols are hashed (FNV-1a) to `runtime.NumCPU()` shards. Each shard is a goroutine that **owns** its symbols:
@@ -124,6 +229,25 @@ and warmed up from `/time_series` (1,000 candles, one credit) when a rule first 
 loses the race for credits (e.g. thousands of series right after a restart) retries with backoff until it succeeds.
 
 ## How duplicate alerts are prevented
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant T as Tick (WebSocket or /eval/ticks)
+  participant S as Shard owning the symbol
+  participant DB as SQLite (WAL, fsync)
+  T->>S: price
+  S->>S: update candles and indicators, evaluate the symbol's rules
+  Note over S: rule goes false to true: gen++, alert_id = sha256(rule, symbol, gen)
+  S->>DB: BEGIN, INSERT OR IGNORE alert, UPSERT rule state, COMMIT
+  alt commit succeeded
+    DB-->>S: durable
+    S-->>T: acknowledged, alert visible to the API
+  else commit failed
+    S->>S: exit, systemd restarts it from the last commit
+  end
+  Note over S,DB: kill -9 before COMMIT: neither the alert nor the state exists, the next evaluation fires it.<br/>kill -9 after COMMIT: both exist, the reloaded state keeps the rule quiet.
+```
 
 - **Semantics:** each (rule, symbol) has a state `{active, gen, prev}`. A rule fires when the condition goes from
   false to true (`gen++`), and can fire again only after it was false. Crossings compare with the previous
