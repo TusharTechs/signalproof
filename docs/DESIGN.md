@@ -169,6 +169,23 @@ alerts. The poll interval stretches with the number of symbols to stay inside th
   on purpose: idle credits are usable, but no part can starve another.
 - **Sharing:** credits grow with distinct symbols and indicator specs, not with rules or users.
 
+## 10b. AI agents (MCP)
+
+Traders increasingly delegate to agents, so the engine speaks the Model Context Protocol at `/mcp`: Streamable
+HTTP, **stateless** JSON-RPC (every request stands alone, so no session table and nothing lost on restart).
+Six tools map one-to-one onto the services the REST controllers call, so an agent's rule goes through the same
+validation, journal and delivery as any other; there is no second code path to keep correct.
+
+- The `initialize` instructions carry the whole rule grammar, so an agent writes valid rules without reading docs.
+- Validation errors come back as tool results with `isError`, not protocol errors, naming the exact path
+  (`condition.all[1].op`), so the model sees them and fixes its own rule in the next call.
+- `backtest_rule` takes a draft, so an agent can show "this would have fired 4 times last month" before saving.
+- Each call is kept in a 50-entry ring and shown in the UI, so a human sees what their agent did.
+- `/llms.txt` gives models without MCP the same guide over plain HTTP.
+
+Rejected: an SSE stream of alerts over MCP. Clients handle server-initiated messages unevenly, and polling
+`get_alerts?since=` is exactly as exactly-once as the REST feed.
+
 ## 11. Storage
 
 SQLite through the pure-Go `modernc.org/sqlite` (static binary, no CGO), WAL with `synchronous=FULL`, one writer
