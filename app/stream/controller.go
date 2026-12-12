@@ -35,6 +35,7 @@ func NewController(engine *Engine, token string, log *slog.Logger) *Controller {
 // Register mounts the routes.
 func (h *Controller) Register(r gin.IRouter) {
 	r.POST("/eval/ticks", h.auth, h.ticks)
+	r.GET("/history", h.history)
 }
 
 func (h *Controller) auth(c *gin.Context) {
@@ -130,4 +131,19 @@ func parseTimestamp(raw json.RawMessage) (time.Time, error) {
 		return time.UnixMilli(int64(math.Round(f * 1000))).UTC(), nil
 	}
 	return time.Time{}, errors.New(`"timestamp" must be an RFC 3339 string or unix seconds/milliseconds`)
+}
+
+// history serves a symbol's recent prices for charts: GET /history?symbol=EUR/USD.
+func (h *Controller) history(c *gin.Context) {
+	sym := c.Query("symbol")
+	if sym == "" {
+		httpx.Error(c, http.StatusBadRequest, `symbol is required, e.g. /history?symbol=EUR/USD`)
+		return
+	}
+	pts, ok := h.engine.History(sym)
+	if !ok {
+		httpx.Error(c, http.StatusNotFound, "no symbol "+sym+" is watched: create a rule on it first")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"symbol": sym, "points": pts})
 }

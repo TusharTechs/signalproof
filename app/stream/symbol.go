@@ -30,6 +30,46 @@ type symbol struct {
 	Series   map[string]*series `json:"series"`
 
 	rules map[string]*ruleEntry
+	hist  history // recent prices for charts; not persisted
+}
+
+// history keeps recent prices, at most one per second, in a fixed-size ring.
+type history struct {
+	pts  [historySize]PricePoint
+	n    int
+	full bool
+}
+
+const historySize = 600
+
+// PricePoint is one sampled price: unix milliseconds and price.
+type PricePoint [2]float64
+
+func (h *history) add(t time.Time, price float64) {
+	ms := float64(t.UnixMilli())
+	if last := h.last(); last != nil && ms-last[0] < 1000 {
+		last[1] = price // same second: keep the latest price
+		return
+	}
+	h.pts[h.n] = PricePoint{ms, price}
+	h.n = (h.n + 1) % historySize
+	if h.n == 0 {
+		h.full = true
+	}
+}
+
+func (h *history) last() *PricePoint {
+	if !h.full && h.n == 0 {
+		return nil
+	}
+	return &h.pts[(h.n+historySize-1)%historySize]
+}
+
+func (h *history) points() []PricePoint {
+	if !h.full {
+		return append([]PricePoint(nil), h.pts[:h.n]...)
+	}
+	return append(append([]PricePoint(nil), h.pts[h.n:]...), h.pts[:h.n]...)
 }
 
 func newSymbol(name string) *symbol {

@@ -319,6 +319,7 @@ func tickTime(sym string, t market.Tick) time.Time {
 // evaluate applies one tick and checks every rule of the symbol.
 func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Alert, []journal.Entry) {
 	s.observe(t.Time, t.Price)
+	s.hist.add(tickTime(s.Name, t), t.Price)
 	now := time.Now().UTC()
 	var alerts []alert.Alert
 	var states []journal.Entry
@@ -476,6 +477,18 @@ func (e *Engine) Quotes() []SymbolQuote {
 	wg.Wait()
 	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
 	return out
+}
+
+// History returns a symbol's recent prices (at most one per second, oldest first).
+func (e *Engine) History(sym string) ([]PricePoint, bool) {
+	var pts []PricePoint
+	found := false
+	e.do(sym, func(sh *shard) {
+		if s, ok := sh.symbols[sym]; ok {
+			pts, found = s.hist.points(), true
+		}
+	})
+	return pts, found
 }
 
 // Stats is reported by /status.

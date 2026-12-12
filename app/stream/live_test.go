@@ -175,3 +175,20 @@ func mustSpec(t *testing.T, js string) indicator.Spec {
 	}
 	return s
 }
+
+func TestHistoryKeepsOnePricePerSecondInABoundedRing(t *testing.T) {
+	var h history
+	t0 := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	h.add(t0, 1)
+	h.add(t0.Add(300*time.Millisecond), 2) // same second: replaces
+	if pts := h.points(); len(pts) != 1 || pts[0][1] != 2 {
+		t.Fatalf("points = %v", pts)
+	}
+	for i := 1; i <= historySize+10; i++ {
+		h.add(t0.Add(time.Duration(i)*time.Second), float64(i))
+	}
+	pts := h.points()
+	if len(pts) != historySize || pts[0][1] != 11 || pts[len(pts)-1][1] != historySize+10 {
+		t.Errorf("ring holds %d points from %v to %v", len(pts), pts[0], pts[len(pts)-1])
+	}
+}
