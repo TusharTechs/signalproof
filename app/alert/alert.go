@@ -80,7 +80,7 @@ func (r *Repository) List(ctx context.Context, userID string, since time.Time, l
 		SELECT a.alert_id, a.rule_id, a.symbol, a.triggered_at, a.detected_at, a.vals, COALESCE(r.name, '')
 		FROM alerts a LEFT JOIN rules r ON r.rule_id = a.rule_id
 		WHERE a.user_id = ? AND a.detected_at >= ?
-		ORDER BY a.detected_at, a.alert_id LIMIT ?`,
+		ORDER BY a.detected_at, a.triggered_at, a.alert_id LIMIT ?`,
 		userID, since.UTC().Format(TimeLayout), limit)
 	if err != nil {
 		return nil, err

@@ -269,11 +269,14 @@ func (c *Condition) eval(n *Node, env Env, st *State, values map[string]float64)
 	}
 	l, lok := n.Left.Resolve(env)
 	r, rok := n.Right.Resolve(env)
-	if lok {
-		values[n.Left.Label()] = l
-	}
-	if rok {
-		values[n.Right.Label()] = r
+	for _, side := range []struct {
+		o  Operand
+		v  float64
+		ok bool
+	}{{n.Left, l, lok}, {n.Right, r, rok}} {
+		if _, constant := side.o.(valueOperand); side.ok && !constant {
+			values[side.o.Label()] = side.v
+		}
 	}
 	if !lok || !rok {
 		delete(st.Prev, n.id) // an unknown observation breaks crossing continuity
