@@ -424,7 +424,7 @@ function renderAlerts(fresh) {
 }
 function alertRow(a) {
   const r = rulesById[a.rule_id];
-  return el("div", {class:"alert", title: `alert ${a.alert_id}\nrule ${a.rule_id}\ntriggered ${a.triggered_at}\ndetected ${a.detected_at}`},
+  return el("div", {class:"alert", title: `alert ${a.alert_id}\nrule ${a.rule_id}\ntriggered ${a.triggered_at} (tick time)\nreceived ${a.received_at || "-"}\ndetected ${a.detected_at}`},
     el("div", {class:"bell"}, "◆"),
     el("div", {class:"what"}, el("span", {class:"sym"}, a.symbol), " ", a.rule_name || r?.name || a.rule_id),
     el("div", {class:"when"}, time(a.triggered_at), el("br"), el("span", {title:"detection delay"}, delay(a))),
@@ -433,6 +433,7 @@ function alertRow(a) {
 const time = t => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit"}); };
 const delay = a => {
   const d = (new Date(a.detected_at) - new Date(a.triggered_at)) / 1000;
+  if (a.received_at) return `engine ${Math.max(new Date(a.detected_at) - new Date(a.received_at), 0)} ms`;
   if (/T00:00:00(\.000)?Z$/.test(a.triggered_at) && d > 3600) return "on daily close";
   return d < 60 ? `detected +${Math.max(d, 0).toFixed(2)}s` : d < 3600 ? `detected +${(d / 60).toFixed(1)}m` : `detected +${(d / 3600).toFixed(1)}h`;
 };

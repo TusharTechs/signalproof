@@ -71,6 +71,7 @@ func (h *Controller) ticks(c *gin.Context) {
 		httpx.Error(c, http.StatusBadRequest, fmt.Sprintf("too many ticks: %d, at most %d per request", len(req.Ticks), MaxEvalTicks))
 		return
 	}
+	received := time.Now().UTC()
 	ticks := make([]market.Tick, len(req.Ticks))
 	for i, t := range req.Ticks {
 		tick, err := t.parse()
@@ -78,6 +79,7 @@ func (h *Controller) ticks(c *gin.Context) {
 			httpx.Error(c, http.StatusBadRequest, fmt.Sprintf("ticks[%d]: %v", i, err))
 			return
 		}
+		tick.Received = received
 		ticks[i] = tick
 	}
 	if err := h.engine.Eval(c.Request.Context(), ticks); err != nil {

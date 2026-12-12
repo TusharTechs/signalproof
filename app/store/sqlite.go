@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go driver: no cgo, static binary
 )
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS alerts (
 	user_id      TEXT NOT NULL,
 	symbol       TEXT NOT NULL,
 	triggered_at TEXT NOT NULL,
+	received_at  TEXT NOT NULL DEFAULT '', -- stream alerts: when the tick reached the engine
 	detected_at  TEXT NOT NULL,
 	vals         TEXT NOT NULL
 );
@@ -49,6 +51,11 @@ CREATE TABLE IF NOT EXISTS symbol_state (
 	state  TEXT NOT NULL
 );
 `
+
+// migrations upgrade databases created by earlier versions; each is idempotent.
+var migrations = []string{
+	`ALTER TABLE alerts ADD COLUMN received_at TEXT NOT NULL DEFAULT ''`,
+}
 
 // Open opens (creating if needed) the database at path.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
@@ -67,6 +74,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	for _, m := range migrations {
+		if _, err := db.ExecContext(ctx, m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			_ = db.Close()
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
 	return db, nil
 }

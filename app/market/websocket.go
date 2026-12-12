@@ -15,9 +15,10 @@ import (
 
 // Tick is one price observation, from the WebSocket or from /eval/ticks.
 type Tick struct {
-	Symbol string    `json:"symbol"`
-	Price  float64   `json:"price"`
-	Time   time.Time `json:"timestamp"`
+	Symbol   string    `json:"symbol"`
+	Price    float64   `json:"price"`
+	Time     time.Time `json:"timestamp"` // the provider's tick time: triggered_at
+	Received time.Time `json:"-"`         // when the engine received it: engine latency starts here
 }
 
 // TickSink receives live ticks. It may block: that is the backpressure on the socket.
@@ -226,7 +227,7 @@ func (s *Stream) session(ctx context.Context) error {
 			t := time.UnixMilli(int64(ts * 1000)).UTC()
 			s.ticks.Add(1)
 			s.lastTickUTC.Store(time.Now().UnixMilli())
-			s.sink(Tick{Symbol: m.Symbol, Price: p, Time: t})
+			s.sink(Tick{Symbol: m.Symbol, Price: p, Time: t, Received: time.Now().UTC()})
 		case "subscribe-status":
 			s.log.Info("subscribe status", "status", m.Status, "success", string(m.Success), "fails", string(m.Fails))
 		case "heartbeat":

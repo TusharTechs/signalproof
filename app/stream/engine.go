@@ -261,6 +261,7 @@ func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Ale
 				UserID:      re.rule.UserID,
 				Symbol:      s.Name,
 				TriggeredAt: t.Time,
+				ReceivedAt:  t.Received,
 				DetectedAt:  now,
 				Values:      res.Values,
 			})
