@@ -55,13 +55,14 @@ func New(log *slog.Logger, status StatusSource, controllers ...Registrar) *gin.E
 		ctl.Register(r)
 	}
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
-	r.GET("/status", func(c *gin.Context) { c.JSON(http.StatusOK, status.snapshot(c.Request.Context())) })
+	r.GET("/status", func(c *gin.Context) { c.JSON(http.StatusOK, status.Snapshot(c.Request.Context())) })
 	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json", web.OpenAPI) })
 	r.GET("/", func(c *gin.Context) { c.Data(http.StatusOK, "text/html; charset=utf-8", web.Index) })
 	return r
 }
 
-func (s StatusSource) snapshot(ctx context.Context) gin.H {
+// Snapshot is the live state of every part of the engine, served at /status.
+func (s StatusSource) Snapshot(ctx context.Context) any {
 	minute, total, limit := s.Credits.Stats()
 	alerts, _ := s.Alerts(ctx)
 	return gin.H{

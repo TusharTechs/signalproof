@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"signalproof/app/agent"
 	"signalproof/app/alert"
 	"signalproof/app/daily"
 	"signalproof/app/journal"
@@ -104,11 +105,13 @@ func serve(parent context.Context) error {
 	go newsWorker.Run(market.WithBudget(ctx, newsPolls))
 
 	alerts := alert.NewRepository(db)
-	router := server.New(log,
-		server.StatusSource{Engine: engine, Stream: ws, Daily: worker, News: newsWorker, Credits: limiter, Alerts: alerts.Count, Started: time.Now()},
+	status := server.StatusSource{Engine: engine, Stream: ws, Daily: worker, News: newsWorker, Credits: limiter, Alerts: alerts.Count, Started: time.Now()}
+	backtester := daily.NewBacktester(data, backtests)
+	router := server.New(log, status,
 		rule.NewController(rules, log),
 		alert.NewController(alerts, log),
-		daily.NewController(daily.NewBacktester(data, backtests), rules, log),
+		daily.NewController(backtester, rules, log),
+		agent.New(rules, alerts, backtester, status.Snapshot, log),
 		stream.NewController(engine, os.Getenv("EVAL_TOKEN"), log),
 	)
 

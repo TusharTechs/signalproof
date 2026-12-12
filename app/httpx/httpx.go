@@ -19,14 +19,23 @@ func Error(c *gin.Context, status int, msg string) {
 	c.AbortWithStatusJSON(status, gin.H{"error": msg})
 }
 
-// DecodeJSON reads the body strictly into v, returning a message a client can act on.
-func DecodeJSON(c *gin.Context, v any) error {
+// ReadBody reads a non-empty request body of at most MaxBody bytes.
+func ReadBody(c *gin.Context) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, MaxBody))
 	if err != nil {
-		return fmt.Errorf("request body is too large or unreadable (limit %d bytes)", MaxBody)
+		return nil, fmt.Errorf("request body is too large or unreadable (limit %d bytes)", MaxBody)
 	}
 	if len(body) == 0 {
-		return errors.New("request body is empty, expected a JSON object")
+		return nil, errors.New("request body is empty, expected a JSON object")
+	}
+	return body, nil
+}
+
+// DecodeJSON reads the body strictly into v, returning a message a client can act on.
+func DecodeJSON(c *gin.Context, v any) error {
+	body, err := ReadBody(c)
+	if err != nil {
+		return err
 	}
 	if err := json.Unmarshal(body, v); err != nil {
 		var se *json.SyntaxError
