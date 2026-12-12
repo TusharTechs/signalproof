@@ -8,6 +8,9 @@ also across `kill -9`**.
 
 **Live:** https://34-218-90-156.sslip.io (UI) · [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) · [`/status`](https://34-218-90-156.sslip.io/status)
 
+**Design:** [docs/DESIGN.md](docs/DESIGN.md) has the promises, the decisions with the alternatives that lost, the
+exactly-once argument crash point by crash point, and the trade-offs.
+
 ![SignalProof UI: rule builder, rules, live alert feed](docs/ui.jpg)
 
 ## Levels
@@ -38,7 +41,7 @@ after kill -9: restart 3/3 · Level 3 (Restart): pass, 15/15
 ```bash
 cp .env.example .env               # put TWELVEDATA_API_KEY in it
 go run . serve                     # http://localhost:8080
-go test -race ./...                # unit, engine, restart, HTTP API and news tests; public daily cases offline
+go test -race ./...                # 50 tests, 82% statement coverage across app/ (see "Tests" below)
 go run . verify-indicators         # level 4: engine indicators vs the API
 go run . loadtest --url http://localhost:8080 --users 1000 --rules 30 --symbols 2000
 ```
@@ -175,6 +178,21 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
   an unknown one such as `period` is a `400` instead of silently using a default.
 - `backtest?days=N` evaluates the last N closed candles per symbol with the same evaluator; the candle before the
   window seeds crossing state only. `POST /users/{id}/backtest` does the same for an unsaved rule (used by the UI).
+
+## Tests
+
+`go test -race ./...` runs offline in about 10 seconds; CI runs it with `gofmt` and `go vet` on every push.
+Coverage across `app/` (`go test -coverpkg=./app/... ./...`) is 82%.
+
+| Package | What the tests prove |
+| --- | --- |
+| `condition` | firing on the edge, crossings, no short-circuit in `all`/`any`, unknown values, every validation path, news rules |
+| `indicator` | each stream indicator against a reference implementation; spec parsing and stream validation messages |
+| `stream` | exactly once across simulated `kill -9`; crossing state across restart; all-or-nothing eval requests; indicators on closed candles; live warm-up, subscription and arrival-time `triggered_at`; candle corrections; fail-stop |
+| `daily` | all 16 public daily and fundamentals cases offline from recorded candles; the backtest endpoint and its errors; the live worker fires once and shares credits |
+| `news` | once per headline, the filter, one poll shared by all rules, no repeats after restart |
+| `market` | REST error mapping, 429s waited out, key redaction, the credit budget under a 600-request burst, budget isolation, the WebSocket session (reconnect, resubscribe, refused symbols) |
+| `rule`, `alert`, `server` | validation and normalization, alert format, the real router and engine over HTTP, `/status` |
 
 ## Measurements
 

@@ -11,10 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"signalproof/app/alert"
+	"signalproof/app/daily"
 	"signalproof/app/journal"
 	"signalproof/app/market"
+	"signalproof/app/news"
 	"signalproof/app/rule"
 	"signalproof/app/store"
 	"signalproof/app/stream"
@@ -48,9 +51,19 @@ func newAPI(t *testing.T) *httptest.Server {
 	}
 	rules := rule.NewService(rule.NewRepository(db))
 	rules.Watch(engine)
-	router := New(log, StatusSource{},
+	credits := market.NewCreditLimiter(610)
+	credits.Budget("backtests", 183)
+	client := market.NewClient("http://127.0.0.1:1", "", credits, log)
+	jr := journal.New(db)
+	alerts := alert.NewRepository(db)
+	status := StatusSource{
+		Engine: engine, Stream: market.NewStream("ws://127.0.0.1:1", "", func(market.Tick) {}, log),
+		Daily: daily.NewWorker(daily.NewData(client, log), jr, time.Hour, log), News: news.NewWorker(client, jr, time.Hour, log),
+		Credits: credits, Alerts: alerts.Count, Started: time.Now(),
+	}
+	router := New(log, status,
 		rule.NewController(rules, log),
-		alert.NewController(alert.NewRepository(db), log),
+		alert.NewController(alerts, log),
 		stream.NewController(engine, "", log),
 	)
 	srv := httptest.NewServer(router)
@@ -145,5 +158,31 @@ func TestAPIErrorsAreJSONWithAReason(t *testing.T) {
 		if code != c.code || !strings.Contains(strings.ToLower(msg), strings.ToLower(c.want)) {
 			t.Errorf("%s %s = %d %q, want %d mentioning %q", c.method, c.path, code, msg, c.code, c.want)
 		}
+	}
+}
+
+func TestStatusReportsEveryPart(t *testing.T) {
+	srv := newAPI(t)
+	call(t, srv, "POST", "/users/u1/rules", `{"symbols":["EVAL:S"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`)
+	call(t, srv, "POST", "/eval/ticks", `{"ticks":[{"symbol":"EVAL:S","price":1,"timestamp":"2026-12-12T15:00:00Z"}]}`)
+	code, st := call(t, srv, "GET", "/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d", code)
+	}
+	for _, k := range []string{"uptime_s", "stream", "engine", "daily", "news", "credits", "alerts", "quotes"} {
+		if _, ok := st[k]; !ok {
+			t.Errorf("/status lacks %q", k)
+		}
+	}
+	eng := st["engine"].(map[string]any)
+	if eng["eval_ticks"] != float64(1) || eng["alerts_fired"] != float64(1) || st["alerts"] != float64(1) {
+		t.Errorf("engine counters = %v, alerts = %v", eng, st["alerts"])
+	}
+	budgets := st["credits"].(map[string]any)["budgets"].([]any)
+	if len(budgets) != 1 || budgets[0].(map[string]any)["name"] != "backtests" {
+		t.Errorf("budgets = %v", budgets)
+	}
+	if code, body := call(t, srv, "GET", "/healthz", ""); code != http.StatusOK || body["status"] != "ok" {
+		t.Errorf("healthz = %d %v", code, body)
 	}
 }
