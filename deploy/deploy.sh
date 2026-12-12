@@ -26,7 +26,17 @@ if ! command -v caddy >/dev/null; then
   chmod 755 /usr/local/bin/caddy
 fi
 mkdir -p /etc/caddy
-printf '%s {\n\tencode gzip\n\treverse_proxy 127.0.0.1:8080\n}\n' "$DOMAIN" > /etc/caddy/Caddyfile
+# While the engine restarts (e.g. after kill -9), hold requests and retry the
+# upstream for up to 10 s instead of answering 502.
+cat > /etc/caddy/Caddyfile <<CADDY
+$DOMAIN {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080 {
+		lb_try_duration 10s
+		lb_try_interval 100ms
+	}
+}
+CADDY
 cat > /etc/systemd/system/caddy.service <<'UNIT'
 [Unit]
 Description=Caddy
