@@ -13,6 +13,7 @@
 
 | | |
 | --- | --- |
+| **Demo video** | [youtu.be/ufS8W-zMozY](https://youtu.be/ufS8W-zMozY) (2 min: live demo, architecture, `kill -9` on production, MCP agent) |
 | **Live app** | [34-218-90-156.sslip.io](https://34-218-90-156.sslip.io) (UI: rule builder, live chart, backtests, alerts, agent panel) |
 | **AI agents (MCP)** | `https://34-218-90-156.sslip.io/mcp`, one line: `claude mcp add --transport http signalproof https://34-218-90-156.sslip.io/mcp` |
 | **API reference** | [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) (OpenAPI 3.1; a test keeps it in step with every route) |
