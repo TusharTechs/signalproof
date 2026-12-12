@@ -45,7 +45,8 @@ go run . loadtest --url http://localhost:8080 --users 1000 --rules 30 --symbols 
 
 Deploy (any Linux arm64 host with SSH): `deploy/deploy.sh <ip>` builds a static binary, installs it as a
 systemd service (`Restart=always`, so `kill -9` brings it back within a second) and puts Caddy in front with an
-automatic Let's Encrypt certificate on `<ip>.sslip.io`. A `Dockerfile` is included as well.
+automatic Let's Encrypt certificate on `<ip>.sslip.io`. While the engine restarts, Caddy holds requests and
+retries for up to 10 s, so a client never sees a `502` during a `kill -9` demo. A `Dockerfile` is included as well.
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -115,6 +116,8 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
   SQLite transaction** (WAL, `synchronous=FULL`) before the tick is acknowledged. After a crash either both exist
   or neither does. On start the engine reloads rules and their states, so an always-true rule that already fired
   stays quiet.
+- **Fail-stop:** if a commit ever fails, the process exits and systemd restarts it from the last commit, so rule
+  state in memory never runs ahead of what is on disk.
 - **Idempotent ids:** `alert_id = sha256(rule_id, symbol, gen)`, the primary key; a replay of the same firing
   collides with `INSERT OR IGNORE` instead of duplicating.
 - News alerts use `alert_id = sha256(rule_id, symbol, news item id)`; the ids already seen are stored in the
