@@ -33,7 +33,11 @@ func init() {
 }
 
 func serve(parent context.Context) error {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	level := slog.LevelInfo
+	if env("LOG_LEVEL", "info") == "debug" {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
 	if parent == nil {
 		parent = context.Background()

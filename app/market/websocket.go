@@ -215,6 +215,7 @@ func (s *Stream) session(ctx context.Context) error {
 		if err := dec.Decode(&m); err != nil {
 			continue
 		}
+		s.log.Debug("websocket message", "raw", string(data))
 		switch m.Event {
 		case "price":
 			p, err1 := m.Price.Float64()
