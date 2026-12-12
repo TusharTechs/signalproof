@@ -24,7 +24,7 @@ agent panel. Models without MCP read [`/llms.txt`](https://34-218-90-156.sslip.i
 **Design:** [docs/DESIGN.md](docs/DESIGN.md) has the promises, the decisions with the alternatives that lost, the
 exactly-once argument crash point by crash point, and the trade-offs.
 
-![SignalProof UI: rule builder, rules, live alert feed](docs/ui.jpg)
+![SignalProof UI: live chart with rule levels, sparkline ticker, rule builder, alerts, AI-agent panel](docs/ui.jpg)
 
 ## Levels
 
