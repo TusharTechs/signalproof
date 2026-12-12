@@ -1,0 +1,179 @@
+# SignalProof: an alert engine on Twelve Data, in Go
+
+Traders (and their agents) describe market events as rules; the engine watches the
+WebSocket stream and daily data and notifies each of them **exactly once per firing,
+also across `kill -9`**.
+
+**Live:** https://34-218-90-156.sslip.io (UI) · [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) · [`/status`](https://34-218-90-156.sslip.io/status)
+
+## Levels
+
+| Level | Status | Evidence |
+| --- | --- | --- |
+| 1. Daily data | ✅ | public evals: validation 8/8, CRUD 5/5, daily 13/13 on the live deployment |
+| 2. Stream | ✅ | public evals: stream 9/9 on the live deployment (WebSocket, no REST polling) |
+| 3. Restart | ✅ | public evals: restart 3/3 after a real `kill -9` of the deployed process |
+| 4. Indicators on the stream | ✅ | `signalproof verify-indicators`: sma, ema, rsi, macd, bbands, roc on 1min/5min/1h match the API to 0.0000% (output below) |
+| 5. Stream at scale | ✅ | `signalproof loadtest`: 1,000 users, 30,000 rules, 2,000 symbols, exactly one alert per rule; tick evaluation p99 0.48 ms |
+| 6. Fundamentals | ✅ | public evals: fundamentals 3/3 (`field` into `/earnings`, field vs field, ETF path missing) |
+| 7. Thousands of instruments under load | ✅ implemented, not load-tested on thousands of real symbols | credit budget per clock minute, 429 waits for the next minute, one cached series per symbol shared by all rules and users, daily worker on closed candles |
+| 8. News and earnings | ◐ | earnings via `field` (any `/earnings` path) works in backtests and live daily rules; a news operand is not implemented |
+| 9. UI | ✅ | rule builder with templates and nested ALL/ANY groups, backtest before saving, plain-English rule list, live alert feed |
+
+Public eval run against the deployment (`python3 run_evals.py --url https://34-218-90-156.sslip.io`):
+
+```
+reachability 1/1 · validation 8/8 · crud 5/5 · daily 13/13 · fundamentals 3/3 · stream 9/9
+Level 1 (Daily data): pass, 10/10 · Level 2 (Stream): pass, 15/15
+after kill -9: restart 3/3 · Level 3 (Restart): pass, 15/15
+```
+
+## Run it
+
+```bash
+cp .env.example .env               # put TWELVEDATA_API_KEY in it
+go run . serve                     # http://localhost:8080
+go test -race ./...                # unit + integration tests (SQLite, restart, public daily cases offline)
+go run . verify-indicators         # level 4: engine indicators vs the API
+go run . loadtest --url http://localhost:8080 --users 1000 --rules 30 --symbols 2000
+```
+
+Deploy (any Linux arm64 host with SSH): `deploy/deploy.sh <ip>` builds a static binary, installs it as a
+systemd service (`Restart=always`, so `kill -9` brings it back within a second) and puts Caddy in front with an
+automatic Let's Encrypt certificate on `<ip>.sslip.io`. A `Dockerfile` is included as well.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `TWELVEDATA_API_KEY` | | REST and WebSocket key |
+| `CREDITS_PER_MINUTE` | `610` | credit budget of the whole engine |
+| `PORT`, `DB_PATH` | `8080`, `data/signalproof.db` | |
+| `EVAL_TOKEN` | empty | optional bearer token for `/eval/ticks`; empty = public, as the task asks |
+| `LOG_LEVEL` | `info` | `debug` logs raw WebSocket messages |
+
+## Architecture
+
+```
+                 ┌────────────── rules API (gin) ───────────────┐
+ WebSocket ──► market.Stream ──► stream.Engine ──► journal ──► SQLite (WAL, fsync)
+ POST /eval/ticks ─────────────►   N shards          ▲             ▲
+                                   (one goroutine     │             │
+ REST (credit budget) ─► daily.Data ─► daily.Worker ──┘   alerts API, UI, /status
+                              └──────► daily.Backtester
+```
+
+Layout follows `app/<domain>/{controller,service,repository,worker}`; `main.go` only calls cobra
+(`serve`, `verify-indicators`, `loadtest`); `gin.New()` with an explicit middleware chain; `log/slog`; tests use
+only `testing`.
+
+| Package | Responsibility |
+| --- | --- |
+| `app/condition` | parse/validate rules into a tree, evaluate it; **operand and operator registries** |
+| `app/indicator` | indicator specs; incremental sma, ema, rsi, macd, bbands, roc (**one registry**) |
+| `app/market` | Twelve Data REST client with credit limiter, WebSocket stream with reconnect |
+| `app/stream` | real-time engine: shards, candles from ticks, eval ticks endpoint |
+| `app/daily` | cached daily data and fundamentals, backtests, live daily worker |
+| `app/journal` | the one place where alerts are committed together with rule state |
+| `app/rule`, `app/alert` | rules CRUD and alert history |
+
+**Extending.** A new operand is one parser in `condition/operand.go`'s `operandParsers`; a new operator is one
+line in `condition/operator.go`; a new stream indicator is one factory in `indicator/stream.go`. Validation
+messages, mode detection (stream vs daily) and evaluation pick them up without other changes.
+
+## How rules are found for a tick
+
+Symbols are hashed (FNV-1a) to `runtime.NumCPU()` shards. Each shard is a goroutine that **owns** its symbols:
+latest price, candle series per interval, indicators, and the rules attached to that symbol. A tick is sent to
+its symbol's shard and only that symbol's rules are evaluated, in arrival order, without locks. Different symbols
+are processed in parallel. Rules are attached to symbols when created, so lookup is a map access; a tick never
+scans unrelated rules. Memory is bounded: at most 1,000 closed candles per series, and only intervals some rule
+uses are kept for live symbols.
+
+`POST /eval/ticks` goes through the **same** `evaluate` function as WebSocket ticks (same candles, indicators,
+rules, journal). The request is validated first (EVAL: prefix, timestamps in order per symbol, also against the
+last stored tick) and only then applied, so a `400` applies nothing. The response is sent after every tick has
+been evaluated and its alerts are committed. `EVAL:` symbols build candles from tick timestamps (a candle closes
+on the first tick of the next interval) and their candle state is persisted, so they survive restarts too.
+
+Stream indicators are computed on **closed** candles, incrementally (O(1) per candle for sma/ema/rsi/macd/roc),
+and warmed up from `/time_series` (1,000 candles, one credit) when a rule first needs a series.
+
+## How duplicate alerts are prevented
+
+- **Semantics:** each (rule, symbol) has a state `{active, gen, prev}`. A rule fires when the condition goes from
+  false to true (`gen++`), and can fire again only after it was false. Crossings compare with the previous
+  observation of the same comparison; no previous observation means no crossing. Every branch of `all`/`any` is
+  evaluated (no short-circuit), so crossing state stays exact everywhere.
+- **Exactly once across `kill -9`:** an alert and the state transition that produced it are written in **one
+  SQLite transaction** (WAL, `synchronous=FULL`) before the tick is acknowledged. After a crash either both exist
+  or neither does. On start the engine reloads rules and their states, so an always-true rule that already fired
+  stays quiet.
+- **Idempotent ids:** `alert_id = sha256(rule_id, symbol, gen)`, the primary key; a replay of the same firing
+  collides with `INSERT OR IGNORE` instead of duplicating.
+- Daily rules keep a cursor (last evaluated candle date) in the same state row, so a restart neither repeats nor
+  skips a candle.
+
+## How credits are spent
+
+- Every REST call takes one credit from a **per-clock-minute budget** (`CREDITS_PER_MINUTE`, default 610). When the
+  minute is spent, callers wait for the next minute. On `429` the limiter marks the minute as spent and the call
+  waits for the next minute instead of retrying right away.
+- Daily data is cached per **symbol** and per **(symbol, indicator)**, shared by every rule and user:
+  1,000 users with rules on AAPL cost one `/time_series` call per refresh, not 1,000. Daily series refresh every
+  15 minutes (a new candle closes once a day); fundamentals every 6 hours ("no older than one day").
+- One `/time_series` call (1 credit) warms up all stream indicators of a (symbol, interval).
+- The stream itself is one WebSocket connection; subscriptions are reference-counted across rules.
+- `/status` shows credits used this minute and in total.
+
+## Rule semantics
+
+- `price`: stream, the latest tick; daily, the close of the candle. Only closed daily candles count; the candle of
+  the current day is dropped while open (crypto/forex: every UTC day; exchanges: until 16:00 exchange time).
+- Any operand that uses `interval: "1day"` or a `field` makes a rule **daily**; otherwise it is a **stream** rule.
+  Mixing 1day with intraday intervals is a `400`. Supported stream intervals: 1min, 5min, 15min, 30min, 1h, 2h,
+  4h; anything else is a `400` with the list.
+- Multi-output indicators take an optional `"output"`: `macd` / `macd_signal` / `macd_hist`,
+  `upper_band` / `middle_band` / `lower_band` (defaults: `macd`, `upper_band`).
+- `field` reads `endpoint.path` from that endpoint's JSON; numbers index arrays. A missing path is unknown, and every
+  comparison with an unknown value is false. Company reports (`earnings`, `income_statement`, ...) are treated as
+  missing for ETFs, funds, crypto and forex, even though the API answers `/earnings?symbol=SPY` with rows.
+- `backtest?days=N` evaluates the last N closed candles per symbol with the same evaluator; the candle before the
+  window seeds crossing state only. `POST /users/{id}/backtest` does the same for an unsaved rule (used by the UI).
+
+## Measurements
+
+`verify-indicators` (Dec 12, closed candles; excerpt):
+
+```
+SYMBOL   INTERVAL  INDICATOR                 ENGINE        API           DIFF
+BTC/USD  5min      rsi(5min,time_period=14)  63.609185     63.60919      0.0000%
+BTC/USD  1h        macd(1h).macd_signal      56.983936     56.98394      0.0000%
+EUR/USD  1min      bbands(1min).upper_band   1.0783731     1.078373      0.0000%
+EUR/USD  1h        roc(1h,time_period=9)     -0.075059074  -0.075059074  0.0000%
+worst difference over 48 checks (8 outputs of 6 indicators x 3 intervals x 2 symbols): 0.0000%
+```
+
+`loadtest` against a local engine (Apple M5, 10 cores, SQLite on SSD), all ticks via `POST /eval/ticks`, each
+request evaluated and committed before the response:
+
+| users | rules | symbols | ticks | throughput | request p99 | alerts | duplicates |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 300 | 3,000 | 500 | 20,000 | 118,000 ticks/s | 19 ms / 2,000 ticks | 3,000 / 3,000 | 0 |
+| 1,000 | 30,000 | 2,000 | 60,000 | 26,500 ticks/s (≈400k rule checks/s) | 282 ms / 5,000 ticks | 30,000 / 30,000 | 0 |
+
+Per-tick evaluation latency inside the engine (enqueue → evaluated → committed) is reported in `/status`; in the
+30k-rule run it was p50 0.08 ms, p99 0.48 ms, with 154 MB RSS.
+
+**About stream latency.** The Twelve Data WebSocket sends `timestamp` with one-minute resolution (all ticks within a
+minute carry the same `:00` second). `triggered_at` is the tick's time, as the task requires, so
+`detected_at − triggered_at` includes up to 60 s of timestamp granularity. The engine evaluates a tick
+sub-millisecond after receiving it (see `/status` → `engine.tick_latency_p99_ms`).
+
+## Limitations
+
+- Without a replayable upstream, ticks that arrive while the process is down are not seen: crossings that happen
+  entirely inside the outage are not detected. Crossing state of live symbols is persisted on every transition;
+  the previous observation of a live symbol is not, so the first tick after a restart only re-establishes it.
+- Live symbols' candles are rebuilt from `/time_series` after a restart (EVAL: symbols restore their candles from
+  the database).
+- No news operand yet (level 8 is partial).
+- SQLite is a single-node choice; the journal interface is where a Postgres implementation would go.
