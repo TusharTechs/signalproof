@@ -9,10 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"signalproof/app/agent"
 	"signalproof/app/alert"
 	"signalproof/app/daily"
 	"signalproof/app/journal"
@@ -21,6 +25,7 @@ import (
 	"signalproof/app/rule"
 	"signalproof/app/store"
 	"signalproof/app/stream"
+	"signalproof/web"
 )
 
 type noWarm struct{}
@@ -36,6 +41,14 @@ func (noSubs) Unsubscribe(...string) {}
 
 // newAPI wires the real controllers, engine and SQLite store behind httptest.
 func newAPI(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(newRouter(t))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// newRouter is the production router with every controller, on a temporary database.
+func newRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -61,14 +74,48 @@ func newAPI(t *testing.T) *httptest.Server {
 		Daily: daily.NewWorker(daily.NewData(client, log), jr, time.Hour, log), News: news.NewWorker(client, jr, time.Hour, log),
 		Credits: credits, Alerts: alerts.Count, Started: time.Now(),
 	}
-	router := New(log, status,
+	backtester := daily.NewBacktester(daily.NewData(client, log), nil)
+	return New(log, status,
 		rule.NewController(rules, log),
 		alert.NewController(alerts, log),
 		stream.NewController(engine, "", log),
+		daily.NewController(backtester, rules, log),
+		agent.New(rules, alerts, backtester, status.Snapshot, log),
 	)
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
-	return srv
+}
+
+// TestOpenAPIDescribesEveryRoute keeps /openapi.json honest for agents: every route the
+// server answers is described, and everything described is a route.
+func TestOpenAPIDescribesEveryRoute(t *testing.T) {
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(web.OpenAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	undocumented := map[string]bool{"GET /": true, "GET /openapi.json": true} // the UI and the description itself
+	served := map[string]bool{}
+	for _, r := range newRouter(t).Routes() {
+		path := regexp.MustCompile(`:(\w+)`).ReplaceAllString(r.Path, "{$1}")
+		k := r.Method + " " + path
+		served[k] = true
+		if undocumented[k] {
+			continue
+		}
+		if _, ok := spec.Paths[path][strings.ToLower(r.Method)]; !ok {
+			t.Errorf("%s is served but not described in openapi.json", k)
+		}
+	}
+	for path, ops := range spec.Paths {
+		for method := range ops {
+			if method == "parameters" || method == "summary" || method == "description" || method == "servers" {
+				continue // shared path fields, not operations
+			}
+			if k := strings.ToUpper(method) + " " + path; !served[k] {
+				t.Errorf("%s is described in openapi.json but not served", k)
+			}
+		}
+	}
 }
 
 func call(t *testing.T, srv *httptest.Server, method, path, body string) (int, map[string]any) {

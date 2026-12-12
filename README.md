@@ -217,7 +217,7 @@ three with a real `kill -9`) also matched exactly.
 | `daily` | all 16 public daily and fundamentals cases offline from recorded candles; the backtest endpoint and its errors; the live worker fires once and shares credits |
 | `news` | once per headline, the filter, one poll shared by all rules, no repeats after restart |
 | `market` | REST error mapping, 429s waited out, key redaction, the credit budget under a 600-request burst, budget isolation, the WebSocket session (reconnect, resubscribe, refused symbols) |
-| `rule`, `alert`, `server` | validation and normalization, alert format, the real router and engine over HTTP, `/status` |
+| `rule`, `alert`, `server` | validation and normalization, alert format, the real router and engine over HTTP, `/status`; `openapi.json` describes every route the server answers and nothing else |
 | `agent` | MCP handshake, every tool against the real services, tool errors naming the path, activity feed, `llms.txt` |
 
 ## Measurements
