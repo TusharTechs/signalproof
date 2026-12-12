@@ -126,8 +126,22 @@ func (s *Service) Delete(ctx context.Context, userID, ruleID string) error {
 	return s.repo.Delete(ctx, userID, ruleID)
 }
 
-// All returns every stored rule, for start-up.
+// All returns every stored rule.
 func (s *Service) All(ctx context.Context) ([]Rule, error) { return s.repo.All(ctx) }
+
+// Activate hands every stored rule to the watchers, at start-up.
+func (s *Service) Activate(ctx context.Context) (int, error) {
+	rs, err := s.repo.All(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range rs {
+		for _, w := range s.watchers {
+			w.RuleAdded(r)
+		}
+	}
+	return len(rs), nil
+}
 
 func newID() string {
 	b := make([]byte, 8)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"signalproof/app/daily"
 	"signalproof/app/market"
 	"signalproof/app/stream"
 	"signalproof/web"
@@ -24,6 +25,7 @@ type Registrar interface {
 type StatusSource struct {
 	Engine  *stream.Engine
 	Stream  *market.Stream
+	Daily   *daily.Worker
 	Credits *market.CreditLimiter
 	Alerts  func(ctx context.Context) (int64, error)
 	Started time.Time
@@ -64,6 +66,7 @@ func (s StatusSource) snapshot(ctx context.Context) gin.H {
 		"uptime_s": int(time.Since(s.Started).Seconds()),
 		"stream":   s.Stream.Status(),
 		"engine":   s.Engine.Stats(),
+		"daily":    s.Daily.Stats(),
 		"credits":  gin.H{"used_this_minute": minute, "limit_per_minute": limit, "used_total": total},
 		"alerts":   alerts,
 		"quotes":   s.Engine.Quotes(),

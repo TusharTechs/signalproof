@@ -16,6 +16,7 @@ import (
 
 	"signalproof/app/alert"
 	"signalproof/app/daily"
+	"signalproof/app/journal"
 	"signalproof/app/market"
 	"signalproof/app/rule"
 	"signalproof/app/server"
@@ -58,27 +59,29 @@ func serve(parent context.Context) error {
 	var engine *stream.Engine
 	ws := market.NewStream(env("TWELVEDATA_WS_URL", "wss://ws.twelvedata.com/v1/quotes/price"), key,
 		func(t market.Tick) { engine.Live(t) }, log)
-	engine = stream.New(stream.NewRepository(db), client, ws, log)
+	jr := journal.New(db)
+	engine = stream.New(stream.NewRepository(db, jr), client, ws, log)
 	if err := engine.Start(ctx); err != nil {
 		return err
 	}
 
+	data := daily.NewData(client, log)
+	worker := daily.NewWorker(data, jr, 5*time.Minute, log)
+
 	rules := rule.NewService(rule.NewRepository(db))
 	rules.Watch(engine)
-	stored, err := rules.All(ctx)
+	rules.Watch(worker)
+	n, err := rules.Activate(ctx)
 	if err != nil {
 		return fmt.Errorf("load rules: %w", err)
 	}
-	for _, r := range stored {
-		engine.RuleAdded(r)
-	}
-	log.Info("rules loaded", "count", len(stored))
+	log.Info("rules loaded", "count", n)
 	go ws.Run(ctx)
+	go worker.Run(ctx)
 
-	data := daily.NewData(client, log)
 	alerts := alert.NewRepository(db)
 	router := server.New(log,
-		server.StatusSource{Engine: engine, Stream: ws, Credits: limiter, Alerts: alerts.Count, Started: time.Now()},
+		server.StatusSource{Engine: engine, Stream: ws, Daily: worker, Credits: limiter, Alerts: alerts.Count, Started: time.Now()},
 		rule.NewController(rules, log),
 		alert.NewController(alerts, log),
 		daily.NewController(daily.NewBacktester(data), rules, log),
