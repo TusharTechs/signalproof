@@ -179,3 +179,17 @@ func TestNewsCondition(t *testing.T) {
 		}
 	}
 }
+
+func TestDailyIndicatorsAreCheckedAgainstTheAPICatalogue(t *testing.T) {
+	for _, c := range []struct{ cond, want string }{
+		{`{"left":{"indicator":{"name":"foobar","interval":"1day"}},"op":"gt","right":{"value":1}}`, "not a Twelve Data indicator"},
+		{`{"all":[{"left":{"price":{}},"op":"gt","right":{"value":1}},{"left":{"indicator":{"name":"stoch","interval":"1day","output":"slow"}},"op":"gt","right":{"value":1}}]}`, "unknown output"},
+	} {
+		if _, err := Parse([]byte(c.cond)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to mention %q", c.cond, err, c.want)
+		}
+	}
+	if _, err := Parse([]byte(`{"left":{"indicator":{"name":"willr","interval":"1day","time_period":14}},"op":"lt","right":{"value":-80}}`)); err != nil {
+		t.Errorf("a catalogue indicator must be accepted: %v", err)
+	}
+}

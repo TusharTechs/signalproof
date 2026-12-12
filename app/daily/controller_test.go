@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -33,8 +34,11 @@ func (m rulesByID) Get(_ context.Context, userID, ruleID string) (rule.Rule, err
 type downSource struct{ *fixtureSource }
 
 func (d downSource) TimeSeries(ctx context.Context, s, iv string, n int) ([]market.Candle, market.SeriesMeta, error) {
-	if s == "DOWN" {
+	switch s {
+	case "DOWN":
 		return nil, market.SeriesMeta{}, errors.New("connection reset by peer")
+	case "NOPE":
+		return nil, market.SeriesMeta{}, fmt.Errorf("time_series NOPE: %w: **symbol** or **figi** parameter is missing or invalid", market.ErrNotFound)
 	}
 	return d.fixtureSource.TimeSeries(ctx, s, iv, n)
 }
@@ -64,6 +68,7 @@ func backtestAPI(t *testing.T) (*gin.Engine, rulesByID) {
 	add("r_intraday", `{"left":{"indicator":{"name":"rsi","interval":"5min","time_period":14}},"op":"lt","right":{"value":30}}`, "AAPL")
 	add("r_news", `{"news":{}}`, "AAPL")
 	add("r_down", `{"left":{"price":{}},"op":"gt","right":{"value":0}}`, "DOWN")
+	add("r_nope", `{"left":{"price":{}},"op":"gt","right":{"value":0}}`, "NOPE")
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	NewController(NewBacktester(data, nil), rules, log).Register(r)
@@ -121,6 +126,7 @@ func TestBacktestErrorsSayWhatToFix(t *testing.T) {
 		{"GET", "/users/u1/rules/r_intraday/backtest", "", 400, "1day"},
 		{"GET", "/users/u1/rules/r_news/backtest", "", 400, "news"},
 		{"GET", "/users/u1/rules/r_down/backtest", "", 502, "market data unavailable"},
+		{"GET", "/users/u1/rules/r_nope/backtest", "", 400, "check the symbol"},
 		{"POST", "/users/u1/backtest", `{"symbols":["AAPL"]}`, 400, "condition"},
 	} {
 		code, body := do(t, api, c.method, c.path, c.body)

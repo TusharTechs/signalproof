@@ -161,7 +161,8 @@ func (c *Condition) resolveMode() error {
 		}
 		spec := io.Spec()
 		if c.Mode == ModeDaily {
-			return // any API indicator works on daily candles
+			err = indicator.ValidateDaily(spec) // any API indicator works on daily candles
+			return
 		}
 		if _, ok := indicator.StreamIntervals[spec.Interval]; !ok {
 			err = fmt.Errorf("indicator %s: unsupported interval %q, supported: %s on the stream, 1day for daily rules", spec.Name, spec.Interval, indicator.StreamIntervalNames())

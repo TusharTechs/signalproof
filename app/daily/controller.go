@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -101,6 +102,8 @@ func (h *Controller) run(c *gin.Context, r rule.Rule, days int) {
 		httpx.Error(c, http.StatusBadRequest, ue.Msg)
 	case errors.As(err, &ae) && ae.Code == 400:
 		httpx.Error(c, http.StatusBadRequest, "market data: "+err.Error())
+	case errors.Is(err, market.ErrNotFound):
+		httpx.Error(c, http.StatusBadRequest, "no daily data for "+strings.ReplaceAll(err.Error(), "**", "")+": check the symbol, e.g. AAPL, EUR/USD, BTC/USD")
 	default:
 		h.log.Error("backtest failed", "rule", r.ID, "err", err)
 		httpx.Error(c, http.StatusBadGateway, "market data unavailable: "+err.Error())
