@@ -1,1 +1,475 @@
-<!doctype html><title>SignalProof</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignalProof · market alerts</title>
+<style>
+:root{
+  --bg:#0b0f14;--panel:#121821;--panel2:#18202b;--line:#243041;--text:#e6edf3;--muted:#8b98a8;
+  --accent:#4f8cff;--accent2:#2f6fe4;--up:#22c38e;--down:#ff5c6c;--warn:#f2b84b;--chip:#1e2a3a;
+  --radius:10px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line);background:#0e131a;position:sticky;top:0;z-index:5}
+.brand{font-weight:700;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+.brand i{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);font-size:12px;white-space:nowrap}
+.pill b{color:var(--text);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.ok{background:var(--up);box-shadow:0 0 8px var(--up)} .dot.bad{background:var(--down)}
+.spacer{flex:1}
+.user{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.user input{width:130px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+.ticker{display:flex;gap:8px;overflow-x:auto;padding:8px 18px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.ticker .q{flex:none;padding:4px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-family:var(--mono);font-size:12px}
+.ticker .q span{color:var(--muted);margin-right:6px}
+.ticker .q.up b{color:var(--up)} .ticker .q.down b{color:var(--down)}
+main{display:grid;grid-template-columns:minmax(380px,1.05fr) minmax(320px,1fr) minmax(320px,.95fr);gap:14px;padding:14px 18px;height:calc(100vh - 96px)}
+@media(max-width:1100px){main{grid-template-columns:1fr;height:auto}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;min-height:0}
+section>h2{margin:0;padding:12px 14px;font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+section>h2 .count{background:var(--chip);color:var(--text);border-radius:999px;padding:1px 8px;font-size:11px}
+.scroll{overflow:auto;flex:1;padding:12px 14px}
+label.f{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input.t,select.t{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px;outline:none}
+input.t:focus,select.t:focus{border-color:var(--accent)}
+.templates{display:flex;flex-wrap:wrap;gap:6px}
+.templates button{background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
+.templates button:hover{border-color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:5px}
+.chips .chip{background:var(--chip);border-radius:6px;padding:2px 4px 2px 8px;font-family:var(--mono);font-size:12px;display:flex;align-items:center;gap:4px}
+.chips .chip button{background:none;border:0;color:var(--muted);cursor:pointer;padding:0 4px}
+.chips input{flex:1;min-width:90px;background:none;border:0;outline:none;padding:3px}
+.suggest{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.suggest button{background:none;border:1px dashed var(--line);border-radius:6px;padding:1px 7px;font-size:11px;color:var(--muted);cursor:pointer;font-family:var(--mono)}
+.suggest button:hover{color:var(--text);border-color:var(--accent)}
+.group{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:8px;margin:6px 0;background:rgba(79,140,255,.03)}
+.group.any{border-left-color:var(--warn);background:rgba(242,184,75,.03)}
+.ghead{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:4px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{background:var(--panel2);border:0;padding:3px 9px;cursor:pointer;font-size:12px;color:var(--muted)}
+.seg button.on{background:var(--accent2);color:#fff}
+.cmp{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px;border-radius:8px;background:var(--panel2);margin:5px 0;border:1px solid var(--line)}
+.cmp select,.cmp input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-size:12px}
+.cmp input.num{width:74px} .cmp input.path{width:220px;font-family:var(--mono)}
+.cmp .op{font-weight:600;color:var(--accent)}
+.opnd{display:inline-flex;gap:4px;align-items:center;padding:2px;border-radius:7px}
+.x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:15px;margin-left:auto}
+.x:hover{color:var(--down)}
+.link{background:none;border:0;color:var(--accent);cursor:pointer;font-size:12px;padding:2px 4px}
+.row{display:flex;gap:8px;align-items:center}
+.btn{background:var(--accent2);border:0;border-radius:8px;padding:8px 14px;color:#fff;font-weight:600;cursor:pointer}
+.btn:hover{background:var(--accent)} .btn:disabled{opacity:.5;cursor:default}
+.btn.ghost{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-weight:500}
+.btn.ghost:hover{border-color:var(--accent)}
+.msg{margin-top:10px;font-size:12px;padding:8px 10px;border-radius:8px;display:none;white-space:pre-wrap}
+.msg.err{display:block;background:rgba(255,92,108,.1);border:1px solid rgba(255,92,108,.4);color:#ffb3bb}
+.msg.ok{display:block;background:rgba(34,195,142,.1);border:1px solid rgba(34,195,142,.4);color:#a6f0d6}
+details{margin-top:10px} summary{cursor:pointer;color:var(--muted);font-size:12px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-family:var(--mono);font-size:11.5px;overflow:auto;max-height:220px;margin:6px 0 0}
+.mode{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;padding:2px 7px;border-radius:5px;font-weight:700}
+.mode.stream{background:rgba(34,195,142,.12);color:var(--up)} .mode.daily{background:rgba(242,184,75,.13);color:var(--warn)}
+.rule{border:1px solid var(--line);border-radius:9px;padding:10px;margin-bottom:9px;background:var(--panel2)}
+.rule .top{display:flex;align-items:center;gap:8px}
+.rule .name{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rule .desc{color:var(--muted);font-size:12.5px;margin:6px 0}
+.rule .desc em{color:var(--text);font-style:normal}
+.rule .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11.5px;color:var(--muted)}
+.sym{font-family:var(--mono);background:var(--chip);border-radius:5px;padding:1px 6px;color:var(--text)}
+.alert{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;padding:10px;border-bottom:1px solid var(--line);animation:flash 1.6s ease-out}
+@keyframes flash{from{background:rgba(79,140,255,.18)}to{background:transparent}}
+.alert .bell{grid-row:span 2;width:30px;height:30px;border-radius:8px;background:rgba(79,140,255,.13);display:grid;place-items:center;color:var(--accent)}
+.alert .what{font-weight:600}
+.alert .when{font-size:11.5px;color:var(--muted);text-align:right;font-family:var(--mono)}
+.alert .vals{grid-column:2 / span 2;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:30px 10px;font-size:13px}
+.empty b{display:block;color:var(--text);margin-bottom:4px;font-size:14px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:10}
+.modal.on{display:flex}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(760px,94vw);max-height:86vh;display:flex;flex-direction:column}
+.card h3{margin:0;padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+.card .body{padding:14px 16px;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500}
+td.mono{font-family:var(--mono)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.stat small{color:var(--muted);display:block;font-size:11px}
+.stat b{font-size:18px}
+.toast{position:fixed;right:18px;bottom:18px;background:var(--panel2);border:1px solid var(--accent);border-radius:10px;padding:10px 14px;box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:20;max-width:360px;transform:translateY(120%);transition:transform .25s}
+.toast.on{transform:none}
+.kbd{font-family:var(--mono);font-size:11px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i></i>SignalProof</div>
+  <span class="pill" id="stream"><span class="dot"></span><span>stream…</span></span>
+  <span class="pill" id="engine">latency <b>–</b></span>
+  <span class="pill" id="credits">credits <b>–</b></span>
+  <span class="spacer"></span>
+  <a class="pill" href="/openapi.json" target="_blank" style="text-decoration:none">API · OpenAPI</a>
+  <div class="user">trader <input id="user" spellcheck="false" title="Your user id: rules and alerts are per user"></div>
+</header>
+<div class="ticker" id="ticker"></div>
+<main>
+  <section>
+    <h2>New alert</h2>
+    <div class="scroll">
+      <label class="f">Start from a template</label>
+      <div class="templates" id="templates"></div>
+      <label class="f" for="name">Name</label>
+      <input class="t" id="name" placeholder="e.g. BTC breaks 100k">
+      <label class="f">Symbols</label>
+      <div class="chips" id="chips"><input id="symIn" placeholder="type a symbol, Enter" spellcheck="false"></div>
+      <div class="suggest" id="suggest"></div>
+      <label class="f">Fire when</label>
+      <div id="builder"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="create">Create alert</button>
+        <button class="btn ghost" id="preview" title="Run the rule over the last 30 trading days without saving it">Backtest 30 days</button>
+        <span class="spacer"></span>
+        <span class="kbd" id="modeHint"></span>
+      </div>
+      <div class="msg" id="msg"></div>
+      <details><summary>JSON (what the API receives)</summary><pre id="json"></pre></details>
+    </div>
+  </section>
+  <section>
+    <h2>Active rules <span class="count" id="ruleCount">0</span></h2>
+    <div class="scroll" id="rules"></div>
+  </section>
+  <section>
+    <h2>Alerts <span class="count" id="alertCount">0</span><span class="spacer"></span><button class="link" id="notify">enable notifications</button></h2>
+    <div class="scroll" id="alerts" style="padding:0"></div>
+  </section>
+</main>
+<div class="modal" id="modal"><div class="card"><h3 id="mTitle"></h3><div class="body" id="mBody"></div></div></div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+};
+
+// ---------- API ----------
+const user = () => encodeURIComponent($("#user").value.trim() || "trader-1");
+async function api(method, path, body) {
+  const r = await fetch(path, {method, headers: body ? {"Content-Type": "application/json"} : {}, body: body ? JSON.stringify(body) : undefined});
+  let data = null; try { data = await r.json(); } catch {}
+  if (!r.ok) throw new Error((data && data.error) || `${r.status} ${r.statusText}`);
+  return data;
+}
+
+// ---------- rule model ----------
+const OPS = [["crosses_above","crosses above"],["crosses_below","crosses below"],["gt",">"],["gte","≥"],["lt","<"],["lte","≤"]];
+const OPNAME = Object.fromEntries(OPS);
+const INDICATORS = {
+  rsi:{label:"RSI",params:{time_period:14}}, sma:{label:"SMA",params:{time_period:20}}, ema:{label:"EMA",params:{time_period:20}},
+  macd:{label:"MACD",params:{fast_period:12,slow_period:26,signal_period:9},outputs:["macd","macd_signal","macd_hist"]},
+  bbands:{label:"Bollinger",params:{time_period:20,sd:2},outputs:["upper_band","middle_band","lower_band"]},
+  roc:{label:"ROC %",params:{time_period:9}},
+};
+const INTERVALS = ["1min","5min","15min","30min","1h","1day"];
+const SUGGEST = ["BTC/USD","ETH/USD","EUR/USD","GBP/USD","USD/JPY","AAPL","MSFT","NVDA","SPY","QQQ"];
+const opnd = {
+  price: () => ({kind:"price"}),
+  value: v => ({kind:"value", value: v}),
+  ind: (name, interval, extra = {}) => ({kind:"indicator", name, interval, params:{...INDICATORS[name].params, ...extra.params}, output: extra.output || ""}),
+  field: path => ({kind:"field", path}),
+};
+const cmp = (left, op, right) => ({type:"cmp", left, op, right});
+const group = (mode, children) => ({type:"group", mode, children});
+
+const TEMPLATES = [
+  {label:"Price crosses a level", name:"BTC/USD crosses 100,000", symbols:["BTC/USD"], cond: cmp(opnd.price(),"crosses_above",opnd.value(100000))},
+  {label:"RSI oversold (5min)", name:"EUR/USD RSI oversold", symbols:["EUR/USD"], cond: cmp(opnd.ind("rsi","5min"),"lt",opnd.value(30))},
+  {label:"Price crosses SMA 20 (daily)", name:"AAPL above its 20-day average", symbols:["AAPL"], cond: cmp(opnd.price(),"crosses_above",opnd.ind("sma","1day"))},
+  {label:"Breakout + RSI filter", name:"EUR/USD breakout with low RSI", symbols:["EUR/USD"], cond: group("all",[cmp(opnd.price(),"crosses_above",opnd.value(1.085)), cmp(opnd.ind("rsi","5min"),"lt",opnd.value(40))])},
+  {label:"MACD bullish cross", name:"ETH MACD cross", symbols:["ETH/USD"], cond: cmp(opnd.ind("macd","15min"),"crosses_above",opnd.ind("macd","15min",{output:"macd_signal"}))},
+  {label:"Earnings beat + dip", name:"Beat estimates and RSI < 45", symbols:["AAPL","MSFT"], cond: group("all",[cmp(opnd.field("earnings.earnings.0.eps_actual"),"gt",opnd.field("earnings.earnings.0.eps_estimate")), cmp(opnd.ind("rsi","1day"),"lt",opnd.value(45))])},
+];
+
+let state = {symbols:["BTC/USD"], root: group("all",[cmp(opnd.price(),"crosses_above",opnd.value(100000))])};
+
+function toJSON(n) {
+  if (n.type === "group") return {[n.mode]: n.children.map(toJSON)};
+  return {left: opToJSON(n.left), op: n.op, right: opToJSON(n.right)};
+}
+function opToJSON(o) {
+  switch (o.kind) {
+    case "price": return {price:{}};
+    case "value": return {value: Number(o.value)};
+    case "field": return {field: o.path};
+    case "indicator": {
+      const i = {name:o.name, interval:o.interval};
+      for (const [k,v] of Object.entries(o.params)) i[k] = Number(v);
+      if (o.output) i.output = o.output;
+      return {indicator: i};
+    }
+  }
+}
+function ruleBody() {
+  const root = state.root.type === "group" && state.root.children.length === 1 ? state.root.children[0] : state.root;
+  return {name: $("#name").value.trim() || autoName(), symbols: state.symbols, condition: toJSON(root)};
+}
+function autoName() { return `${state.symbols.join(", ")}: ${describe(ruleBody0())}`.slice(0, 120); }
+function ruleBody0() { const r = state.root; return toJSON(r.type === "group" && r.children.length === 1 ? r.children[0] : r); }
+
+// human description of an API condition
+function describe(c) {
+  if (c.all) return c.all.map(x => wrap(x)).join(" and ");
+  if (c.any) return c.any.map(x => wrap(x)).join(" or ");
+  return `${dOp(c.left)} ${OPNAME[c.op] || c.op} ${dOp(c.right)}`;
+}
+function wrap(x) { return (x.all || x.any) ? `(${describe(x)})` : describe(x); }
+function dOp(o) {
+  if (!o) return "?";
+  if (o.price) return "price";
+  if (o.value !== undefined) return fmt(o.value);
+  if (o.field) return o.field.replace(/^earnings\.earnings\.0\./, "last earnings ");
+  if (o.indicator) {
+    const i = o.indicator, p = i.time_period ? `(${i.time_period})` : "";
+    return `${(INDICATORS[i.name]?.label || i.name.toUpperCase())}${p}${i.output ? " " + i.output.replace("_", " ") : ""} ${i.interval}`;
+  }
+  return JSON.stringify(o);
+}
+const fmt = v => typeof v === "number" ? (Math.abs(v) >= 1000 ? v.toLocaleString("en-US", {maximumFractionDigits: 2}) : String(+v.toPrecision(8))) : v;
+function modeOf(c) {
+  let daily = false;
+  JSON.stringify(c, (k, v) => { if ((k === "interval" && v === "1day") || k === "field") daily = true; return v; });
+  return daily ? "daily" : "stream";
+}
+
+// ---------- builder UI ----------
+function renderBuilder() {
+  const b = $("#builder"); b.replaceChildren(renderNode(state.root, null, 0));
+  const body = ruleBody();
+  $("#json").textContent = JSON.stringify(body, null, 2);
+  const m = modeOf(body.condition);
+  $("#modeHint").innerHTML = m === "daily" ? "checked on each <b>daily close</b>" : "checked on <b>every tick</b>";
+}
+function renderNode(n, parent, depth) {
+  if (n.type === "cmp") return renderCmp(n, parent);
+  const g = el("div", {class: "group " + n.mode});
+  const seg = el("div", {class:"seg"},
+    el("button", {class: n.mode === "all" ? "on" : "", onclick: () => { n.mode = "all"; renderBuilder(); }}, "ALL of"),
+    el("button", {class: n.mode === "any" ? "on" : "", onclick: () => { n.mode = "any"; renderBuilder(); }}, "ANY of"));
+  const head = el("div", {class:"ghead"}, seg, el("span", {}, n.mode === "all" ? "every condition must hold" : "at least one condition holds"));
+  if (parent) head.append(el("button", {class:"x", title:"remove group", onclick: () => { parent.children.splice(parent.children.indexOf(n), 1); renderBuilder(); }}, "×"));
+  g.append(head);
+  for (const ch of n.children) g.append(renderNode(ch, n, depth + 1));
+  g.append(el("div", {},
+    el("button", {class:"link", onclick: () => { n.children.push(cmp(opnd.price(),"gt",opnd.value(0))); renderBuilder(); }}, "+ condition"),
+    depth < 4 ? el("button", {class:"link", onclick: () => { n.children.push(group(n.mode === "all" ? "any" : "all", [cmp(opnd.price(),"gt",opnd.value(0))])); renderBuilder(); }}, "+ nested group") : ""));
+  return g;
+}
+function renderCmp(n, parent) {
+  const op = el("select", {class:"op", onchange: e => { n.op = e.target.value; renderBuilder(); }},
+    ...OPS.map(([v, l]) => el("option", {value: v, ...(v === n.op ? {selected: ""} : {})}, l)));
+  return el("div", {class:"cmp"}, renderOperand(n, "left"), op, renderOperand(n, "right"),
+    el("button", {class:"x", title:"remove", onclick: () => { parent.children.splice(parent.children.indexOf(n), 1); if (!parent.children.length) parent.children.push(cmp(opnd.price(),"gt",opnd.value(0))); renderBuilder(); }}, "×"));
+}
+function renderOperand(n, side) {
+  const o = n[side];
+  const kind = el("select", {onchange: e => {
+      const k = e.target.value;
+      n[side] = k === "price" ? opnd.price() : k === "value" ? opnd.value(0) : k === "field" ? opnd.field("earnings.earnings.0.surprise_prc") : opnd.ind(k, "5min");
+      renderBuilder(); }},
+    el("option", {value:"price", ...(o.kind === "price" ? {selected:""} : {})}, "Price"),
+    el("option", {value:"value", ...(o.kind === "value" ? {selected:""} : {})}, "Number"),
+    ...Object.entries(INDICATORS).map(([k, d]) => el("option", {value:k, ...(o.kind === "indicator" && o.name === k ? {selected:""} : {})}, d.label)),
+    el("option", {value:"field", ...(o.kind === "field" ? {selected:""} : {})}, "Fundamental"));
+  const box = el("span", {class:"opnd"}, kind);
+  const upd = () => renderJSONOnly();
+  if (o.kind === "value") box.append(el("input", {class:"num", type:"number", step:"any", value:o.value, oninput: e => { o.value = e.target.value; upd(); }}));
+  if (o.kind === "field") box.append(el("input", {class:"path", value:o.path, title:"endpoint.path, numbers index arrays: earnings.earnings.0.surprise_prc", oninput: e => { o.path = e.target.value; upd(); }}));
+  if (o.kind === "indicator") {
+    box.append(el("select", {onchange: e => { o.interval = e.target.value; renderBuilder(); }},
+      ...INTERVALS.map(iv => el("option", {value:iv, ...(iv === o.interval ? {selected:""} : {})}, iv))));
+    for (const k of Object.keys(o.params)) box.append(el("input", {class:"num", type:"number", title:k, placeholder:k, value:o.params[k], oninput: e => { o.params[k] = e.target.value; upd(); }}));
+    const outs = INDICATORS[o.name].outputs;
+    if (outs) box.append(el("select", {onchange: e => { o.output = e.target.value; upd(); }},
+      ...outs.map(v => el("option", {value: v, ...((o.output || outs[0]) === v ? {selected:""} : {})}, v.replace("_", " ")))));
+  }
+  return box;
+}
+function renderJSONOnly() { $("#json").textContent = JSON.stringify(ruleBody(), null, 2); }
+
+function renderChips() {
+  const c = $("#chips"), inp = $("#symIn");
+  c.replaceChildren(...state.symbols.map(s => el("span", {class:"chip"}, s,
+    el("button", {title:"remove", onclick: () => { state.symbols = state.symbols.filter(x => x !== s); renderChips(); }}, "×"))), inp);
+  $("#suggest").replaceChildren(...SUGGEST.filter(s => !state.symbols.includes(s)).map(s =>
+    el("button", {onclick: () => { addSym(s); }}, "+ " + s)));
+  renderJSONOnly();
+}
+function addSym(s) { s = s.trim().toUpperCase().replace(/^EVAL:/, "EVAL:"); if (s && !state.symbols.includes(s)) state.symbols.push(s); renderChips(); }
+$("#symIn").addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === ",") { e.preventDefault(); e.target.value.split(",").forEach(addSym); e.target.value = ""; }
+  if (e.key === "Backspace" && !e.target.value && state.symbols.length) { state.symbols.pop(); renderChips(); }
+});
+
+$("#templates").replaceChildren(...TEMPLATES.map(t => el("button", {onclick: () => {
+  state = {symbols: [...t.symbols], root: t.cond.type === "group" ? structuredClone(t.cond) : group("all", [structuredClone(t.cond)])};
+  $("#name").value = t.name; renderChips(); renderBuilder(); flash("", "");
+}}, t.label)));
+
+function flash(kind, text) { const m = $("#msg"); m.className = "msg " + kind; m.textContent = text; }
+
+$("#create").onclick = async () => {
+  if (!state.symbols.length) return flash("err", "Add at least one symbol.");
+  $("#create").disabled = true;
+  try {
+    const r = await api("POST", `/users/${user()}/rules`, ruleBody());
+    flash("ok", `Alert created (${r.mode}): ${r.rule_id}`);
+    $("#name").value = "";
+    loadRules();
+  } catch (e) { flash("err", e.message); }
+  finally { $("#create").disabled = false; }
+};
+$("#preview").onclick = async () => {
+  if (!state.symbols.length) return flash("err", "Add at least one symbol.");
+  const body = ruleBody();
+  showModal("Backtest · last 30 trading days", el("div", {class:"empty"}, "Running on daily candles…"));
+  try { showBacktest(body, await api("POST", `/users/${user()}/backtest?days=30`, body)); }
+  catch (e) { showModal("Backtest", el("div", {class:"msg err"}, e.message)); }
+};
+
+// ---------- rules ----------
+let rulesById = {};
+async function loadRules() {
+  try {
+    const {rules} = await api("GET", `/users/${user()}/rules`);
+    rulesById = Object.fromEntries(rules.map(r => [r.rule_id, r]));
+    $("#ruleCount").textContent = rules.length;
+    const box = $("#rules");
+    if (!rules.length) { box.replaceChildren(el("div", {class:"empty"}, el("b", {}, "No rules yet"), "Pick a template on the left, adjust it, and create your first alert.")); return; }
+    box.replaceChildren(...rules.slice().reverse().map(r => {
+      const fired = alertsSeen.filter(a => a.rule_id === r.rule_id);
+      return el("div", {class:"rule"},
+        el("div", {class:"top"}, el("span", {class:"mode " + r.mode}, r.mode), el("span", {class:"name", title:r.name}, r.name),
+          el("button", {class:"link", onclick: () => backtestStored(r)}, "backtest"),
+          el("button", {class:"x", title:"delete rule", onclick: () => delRule(r)}, "×")),
+        el("div", {class:"desc"}, "Fires when ", el("em", {}, describe(r.condition))),
+        el("div", {class:"meta"}, ...r.symbols.map(s => el("span", {class:"sym"}, s)),
+          el("span", {}, `· ${fired.length ? `fired ${fired.length}× · last ${ago(fired[fired.length - 1].detected_at)}` : "not fired yet"}`)));
+    }));
+  } catch (e) { $("#rules").replaceChildren(el("div", {class:"msg err"}, e.message)); }
+}
+async function delRule(r) {
+  if (!confirm(`Delete "${r.name}"? Its alert history stays.`)) return;
+  try { await api("DELETE", `/users/${user()}/rules/${encodeURIComponent(r.rule_id)}`); loadRules(); } catch (e) { toast(e.message); }
+}
+async function backtestStored(r) {
+  showModal(`Backtest · ${r.name}`, el("div", {class:"empty"}, "Running on daily candles…"));
+  try { showBacktest(r, await api("GET", `/users/${user()}/rules/${encodeURIComponent(r.rule_id)}/backtest?days=30`)); }
+  catch (e) { showModal("Backtest", el("div", {class:"msg err"}, e.message)); }
+}
+function showBacktest(rule, res) {
+  const syms = Object.keys(res.windows || {});
+  const body = el("div", {},
+    el("div", {class:"desc", style:"color:var(--muted);margin-bottom:10px"}, "Fires when ", el("b", {}, describe(rule.condition))),
+    el("div", {class:"stats"},
+      stat("alerts", res.alerts.length), stat("symbols", syms.length), stat("trading days", res.days),
+      stat("window", syms.length ? `${res.windows[syms[0]].from.slice(5)} → ${res.windows[syms[0]].to.slice(5)}` : "–")),
+    res.alerts.length ? el("table", {}, el("tr", {}, el("th", {}, "Date"), el("th", {}, "Symbol"), el("th", {}, "Values at firing")),
+      ...res.alerts.map(a => el("tr", {}, el("td", {class:"mono"}, a.triggered_at), el("td", {}, el("span", {class:"sym"}, a.symbol)), el("td", {class:"mono"}, vals(a.values)))))
+      : el("div", {class:"empty"}, el("b", {}, "Would not have fired"), "No day in the window made the condition become true."),
+    ...(res.warnings || []).map(w => el("div", {class:"msg err", style:"display:block"}, w)));
+  showModal(`Backtest · ${rule.name}`, body);
+}
+const stat = (k, v) => el("div", {class:"stat"}, el("small", {}, k), el("b", {}, v));
+const vals = v => Object.entries(v || {}).filter(([k]) => !k.startsWith("value(")).map(([k, x]) => `${k}=${fmt(x)}`).join("  ");
+function showModal(title, body) { $("#mTitle").replaceChildren(title, el("span", {class:"spacer"}), el("button", {class:"x", onclick: () => $("#modal").classList.remove("on")}, "×")); $("#mBody").replaceChildren(body); $("#modal").classList.add("on"); }
+$("#modal").addEventListener("click", e => { if (e.target.id === "modal") e.target.classList.remove("on"); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("#modal").classList.remove("on"); });
+
+// ---------- alerts ----------
+let alertsSeen = [], alertIds = new Set(), since = "", notifyOn = false;
+async function pollAlerts() {
+  try {
+    const q = since ? `?since=${encodeURIComponent(since)}` : "";
+    const {alerts} = await api("GET", `/users/${user()}/alerts${q}`);
+    const fresh = alerts.filter(a => !alertIds.has(a.alert_id));
+    if (fresh.length) {
+      const first = alertIds.size === 0;
+      for (const a of fresh) { alertIds.add(a.alert_id); alertsSeen.push(a); }
+      since = alerts[alerts.length - 1].detected_at;
+      renderAlerts(fresh);
+      if (!first) for (const a of fresh.slice(-3)) notify(a);
+      loadRules();
+    }
+  } catch {}
+}
+function renderAlerts(fresh) {
+  const box = $("#alerts");
+  $("#alertCount").textContent = alertsSeen.length;
+  if (!alertsSeen.length) { box.replaceChildren(el("div", {class:"empty"}, el("b", {}, "Waiting for the market"), "Alerts show up here the moment a rule fires. Each firing is delivered exactly once.")); return; }
+  if (box.querySelector(".empty")) box.replaceChildren();
+  for (const a of fresh) box.prepend(alertRow(a));
+  while (box.children.length > 300) box.lastChild.remove();
+}
+function alertRow(a) {
+  const r = rulesById[a.rule_id];
+  return el("div", {class:"alert", title: `alert ${a.alert_id}\nrule ${a.rule_id}\ntriggered ${a.triggered_at}\ndetected ${a.detected_at}`},
+    el("div", {class:"bell"}, "◆"),
+    el("div", {class:"what"}, el("span", {class:"sym"}, a.symbol), " ", a.rule_name || r?.name || a.rule_id),
+    el("div", {class:"when"}, time(a.triggered_at), el("br"), el("span", {title:"detection delay"}, delay(a))),
+    el("div", {class:"vals"}, vals(a.values)));
+}
+const time = t => { const d = new Date(t); return isNaN(d) ? t : d.toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit"}); };
+const delay = a => {
+  const d = (new Date(a.detected_at) - new Date(a.triggered_at)) / 1000;
+  if (/T00:00:00(\.000)?Z$/.test(a.triggered_at) && d > 3600) return "on daily close";
+  return d < 60 ? `detected +${Math.max(d, 0).toFixed(2)}s` : d < 3600 ? `detected +${(d / 60).toFixed(1)}m` : `detected +${(d / 3600).toFixed(1)}h`;
+};
+const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? `${s | 0}s ago` : s < 3600 ? `${s / 60 | 0}m ago` : s < 86400 ? `${s / 3600 | 0}h ago` : `${s / 86400 | 0}d ago`; };
+function notify(a) {
+  toast(`◆ ${a.symbol} · ${a.rule_name || a.rule_id}\n${vals(a.values)}`);
+  if (notifyOn && "Notification" in window && Notification.permission === "granted") new Notification(`${a.symbol}: ${a.rule_name || "alert"}`, {body: vals(a.values)});
+}
+$("#notify").onclick = async () => { if ("Notification" in window) { notifyOn = (await Notification.requestPermission()) === "granted"; $("#notify").textContent = notifyOn ? "notifications on" : "notifications blocked"; } };
+let toastT; function toast(t) { const e = $("#toast"); e.textContent = t; e.style.whiteSpace = "pre-wrap"; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), 4500); }
+
+// ---------- status ----------
+const lastPx = {};
+async function pollStatus() {
+  try {
+    const s = await api("GET", "/status");
+    const st = s.stream, ok = st.connected;
+    $("#stream").replaceChildren(el("span", {class: "dot " + (ok ? "ok" : "bad")}), el("span", {}, ok ? `live · ${st.symbols} symbols · ${st.ticks.toLocaleString()} ticks` : "stream offline"));
+    $("#engine").replaceChildren("tick p99 ", el("b", {}, `${s.engine.tick_latency_p99_ms.toFixed(2)} ms`), ` · ${s.engine.rule_symbol_pairs} rule·symbol`);
+    $("#credits").replaceChildren("credits ", el("b", {}, `${s.credits.used_this_minute}/${s.credits.limit_per_minute}`), "/min");
+    $("#ticker").replaceChildren(...(s.quotes || []).filter(q => q.price).map(q => {
+      const dir = lastPx[q.symbol] === undefined ? "" : q.price > lastPx[q.symbol] ? "up" : q.price < lastPx[q.symbol] ? "down" : "";
+      lastPx[q.symbol] = q.price;
+      return el("div", {class: "q " + dir, title: `last tick ${q.time} · ${q.rules} rules`}, el("span", {}, q.symbol), el("b", {}, fmt(q.price)));
+    }));
+  } catch { $("#stream").replaceChildren(el("span", {class:"dot bad"}), el("span", {}, "engine unreachable")); }
+}
+
+// ---------- boot ----------
+$("#user").value = localStorage.getItem("sp-user") || "trader-1";
+$("#user").addEventListener("change", () => {
+  localStorage.setItem("sp-user", $("#user").value.trim());
+  alertsSeen = []; alertIds = new Set(); since = ""; $("#alerts").replaceChildren(); renderAlerts([]); loadRules(); pollAlerts();
+});
+$("#name").addEventListener("input", renderJSONOnly);
+renderChips(); renderBuilder(); renderAlerts([]); loadRules(); pollAlerts(); pollStatus();
+setInterval(pollAlerts, 1500); setInterval(pollStatus, 2000);
+</script>
+</body>
+</html>
