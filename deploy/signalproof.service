@@ -1,0 +1,18 @@
+[Unit]
+Description=SignalProof alert engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=signalproof
+WorkingDirectory=/var/lib/signalproof
+EnvironmentFile=/etc/signalproof.env
+Environment=PORT=8080 DB_PATH=/var/lib/signalproof/signalproof.db
+ExecStart=/usr/local/bin/signalproof serve
+# kill -9 in the demo: systemd brings the engine back within a second.
+Restart=always
+RestartSec=1
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
