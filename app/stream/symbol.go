@@ -68,6 +68,22 @@ func (s *symbol) observe(t time.Time, price float64) {
 	}
 }
 
+// isCorrection reports a live price for a minute older than the latest one seen:
+// Twelve Data's correction of a closed minute, not a new price.
+func (s *symbol) isCorrection(t time.Time) bool {
+	return !s.LastTS.IsZero() && t.UTC().Truncate(time.Minute).Before(s.LastTS.UTC().Truncate(time.Minute))
+}
+
+// correct applies a correction to the closed candles of every series.
+func (s *symbol) correct(t time.Time, price float64) (changed bool) {
+	for _, sr := range s.Series {
+		if sr.correct(t, price) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 // env exposes a symbol to the condition evaluator.
 type env struct{ s *symbol }
 

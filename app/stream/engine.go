@@ -64,8 +64,8 @@ type Engine struct {
 	warmMu  sync.Mutex
 	warming map[string]bool
 
-	liveTicks, evalTicks, alerts, pairs atomic.Int64
-	lat                                 latency
+	liveTicks, evalTicks, alerts, pairs, corrections atomic.Int64
+	lat                                              latency
 
 	// failStop is called when a commit fails. Rule state in memory is then ahead of
 	// the database, so the process exits and restarts from the last commit (systemd
@@ -286,6 +286,15 @@ func (e *Engine) Live(t market.Tick) {
 			return
 		}
 		e.liveTicks.Add(1)
+		if s.isCorrection(t.Time) {
+			// A late price for a closed minute fixes that candle's close (and the
+			// indicators on it). It is not the latest price, and an indicator crosses
+			// only on the tick that closes its candle, so no rule is checked here.
+			if s.correct(t.Time, t.Price) {
+				e.corrections.Add(1)
+			}
+			return
+		}
 		alerts, states := e.evaluate(s, t, false)
 		if len(alerts) > 0 || len(states) > 0 {
 			if err := e.repo.Commit(context.WithoutCancel(e.ctx), alerts, states, nil); err != nil {
@@ -296,17 +305,15 @@ func (e *Engine) Live(t market.Tick) {
 	}
 }
 
-// tickTime is the best-known time of a tick. Twelve Data's WebSocket stamps a price
-// with the minute it belongs to (15:04:00 for a price at 15:04:37), so inside that
-// minute the receive time is the precise one. EVAL: ticks keep their own timestamp.
+// tickTime is the moment of a price. Twelve Data's WebSocket timestamp is the minute
+// the price belongs to (it places the price in a candle), while the moment of the
+// price is when the event arrives; the organizers measure latency from there.
+// EVAL: ticks carry their own exact timestamp.
 func tickTime(sym string, t market.Tick) time.Time {
 	if IsEval(sym) || t.Received.IsZero() {
 		return t.Time
 	}
-	if d := t.Received.Sub(t.Time); d >= 0 && d <= time.Minute+time.Second {
-		return t.Received.UTC()
-	}
-	return t.Time
+	return t.Received.UTC()
 }
 
 // evaluate applies one tick and checks every rule of the symbol.
@@ -477,6 +484,7 @@ type Stats struct {
 	RulePairs  int64   `json:"rule_symbol_pairs"`
 	LiveTicks  int64   `json:"live_ticks"`
 	EvalTicks  int64   `json:"eval_ticks"`
+	Corrected  int64   `json:"candles_corrected"` // closed candles fixed by late prices
 	Alerts     int64   `json:"alerts_fired"`
 	QueueDepth int     `json:"queue_depth"`
 	P50Ms      float64 `json:"tick_latency_p50_ms"`
@@ -491,7 +499,7 @@ func (e *Engine) Stats() Stats {
 	}
 	p50, p99 := e.lat.percentiles()
 	return Stats{Shards: len(e.shards), RulePairs: e.pairs.Load(), LiveTicks: e.liveTicks.Load(), EvalTicks: e.evalTicks.Load(),
-		Alerts: e.alerts.Load(), QueueDepth: q, P50Ms: p50, P99Ms: p99}
+		Corrected: e.corrections.Load(), Alerts: e.alerts.Load(), QueueDepth: q, P50Ms: p50, P99Ms: p99}
 }
 
 // latency keeps the last samples of tick processing time.

@@ -163,6 +163,9 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
 - `field` reads `endpoint.path` from that endpoint's JSON; numbers index arrays. A missing path is unknown, and every
   comparison with an unknown value is false. Company reports (`earnings`, `income_statement`, ...) are treated as
   missing for ETFs, funds, crypto and forex, even though the API answers `/earnings?symbol=SPY` with rows.
+- An interval with no ticks has no candle, for `EVAL:` and real symbols alike: like the API's `/time_series`, the
+  engine does not invent a candle without a price. Indicators with too few candles (`EVAL:` symbols have no warm-up)
+  have no value, and every comparison with them is false.
 - A crossing compares with the symbol's **previous tick**, also when that tick arrived before the rule was created
   (a fresh rule's comparisons are seeded from the current values without firing).
 - `{"news": {}}` (optionally `{"contains": "..."}`, case-insensitive on the headline) must be the whole condition:
@@ -197,11 +200,13 @@ request evaluated and committed before the response:
 Per-tick evaluation latency inside the engine (enqueue → evaluated → committed) is reported in `/status`; in the
 30k-rule run it was p50 0.08 ms, p99 0.48 ms, with 154 MB RSS.
 
-**About stream latency.** The Twelve Data WebSocket sends `timestamp` with one-minute resolution: a price at
-15:04:37 arrives stamped 15:04:00. Taken literally, `detected_at − triggered_at` would mostly measure that
-rounding (30 s on average). So for live ticks `triggered_at` is the moment the tick reached the engine when that
-moment lies inside the provider's minute (the provider's timestamp otherwise); `EVAL:` ticks always keep their own
-timestamp. Alerts also carry `received_at`. The engine evaluates and commits a tick in well under a millisecond after
+**Tick time and corrections** (as the organizers clarified). The Twelve Data WebSocket `timestamp` is the minute a
+price belongs to, not the moment of the price: it decides the candle. The moment of the price is when the event
+arrives, so a live alert's `triggered_at` is the arrival time and latency is measured from there to `detected_at`.
+An event for a minute older than the latest one is a **correction of a closed candle's close**: the engine fixes
+that candle (in every interval whose candle it closes), recomputes the indicators on it, and checks no rule, since
+it is neither the latest price nor a candle-closing tick (`/status` → `engine.candles_corrected`). `EVAL:` ticks
+keep their own exact timestamps. The engine evaluates and commits a tick in well under a millisecond after
 receiving it (`/status` → `engine.tick_latency_p99_ms`).
 
 ## Limitations

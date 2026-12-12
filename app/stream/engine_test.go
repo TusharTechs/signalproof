@@ -234,14 +234,14 @@ func TestEvalCommitSurvivesClientDisconnect(t *testing.T) {
 	}
 }
 
-func TestTickTimeRefinesMinuteStamps(t *testing.T) {
+func TestTickTimeIsArrivalForLiveTicks(t *testing.T) {
 	minute := time.Date(2026, 12, 12, 15, 4, 0, 0, time.UTC)
 	recv := minute.Add(37*time.Second + 120*time.Millisecond)
 	if got := tickTime("BTC/USD", market.Tick{Time: minute, Received: recv}); !got.Equal(recv) {
 		t.Errorf("live tick time = %s, want the receive time inside the provider's minute", got)
 	}
-	if got := tickTime("BTC/USD", market.Tick{Time: minute, Received: minute.Add(5 * time.Minute)}); !got.Equal(minute) {
-		t.Errorf("a late tick keeps the provider time, got %s", got)
+	if late := minute.Add(5 * time.Minute); !tickTime("BTC/USD", market.Tick{Time: minute, Received: late}).Equal(late) {
+		t.Errorf("the moment of a live price is its arrival, also when its minute is older")
 	}
 	if got := tickTime("EVAL:A", market.Tick{Time: minute, Received: recv}); !got.Equal(minute) {
 		t.Errorf("EVAL: tick time = %s, want its own timestamp", got)

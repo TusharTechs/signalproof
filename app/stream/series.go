@@ -47,7 +47,7 @@ func (s *series) init() {
 
 func (s *series) bucket(t time.Time) time.Time { return t.UTC().Truncate(s.dur) }
 
-// tick applies one price. Ticks older than the candle in progress update its close only.
+// tick applies one price of the current minute.
 func (s *series) tick(t time.Time, price float64) {
 	b := s.bucket(t)
 	if s.Open && b.After(s.Start) {
@@ -123,6 +123,11 @@ func (s *series) warm(candles []market.Candle) {
 	}
 	s.Bars = merged
 	s.Warmed = true
+	s.rebuild()
+}
+
+// rebuild recomputes every indicator from the closed candles.
+func (s *series) rebuild() {
 	for key, spec := range s.specs {
 		if ind, err := indicator.New(spec); err == nil {
 			for _, b := range s.Bars {
@@ -131,4 +136,29 @@ func (s *series) warm(candles []market.Candle) {
 			s.inds[key] = ind
 		}
 	}
+}
+
+// correct applies a late price for minute t, which Twelve Data sends as a correction
+// of a closed minute's close. It changes a closed candle only if t was that candle's
+// last minute (otherwise the candle's close came later), and then recomputes the
+// series' indicators. The candle in progress keeps the latest price as its close.
+func (s *series) correct(t time.Time, price float64) bool {
+	b := s.bucket(t)
+	if s.Open && !b.Before(s.Start) {
+		return false
+	}
+	if t.UTC().Truncate(time.Minute).Add(time.Minute).Before(b.Add(s.dur)) {
+		return false
+	}
+	for i := len(s.Bars) - 1; i >= 0 && !s.Bars[i].Start.Before(b); i-- {
+		if s.Bars[i].Start.Equal(b) {
+			if s.Bars[i].Close == price {
+				return false
+			}
+			s.Bars[i].Close = price
+			s.rebuild()
+			return true
+		}
+	}
+	return false
 }
