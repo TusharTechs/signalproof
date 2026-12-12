@@ -122,7 +122,7 @@ func (c *Client) do(ctx context.Context, u string) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, redact(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	return b, resp.StatusCode, err
 }

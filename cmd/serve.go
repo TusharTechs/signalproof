@@ -55,7 +55,7 @@ func serve(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	limiter := market.NewCreditLimiter(credits)
 	client := market.NewClient(env("TWELVEDATA_REST_URL", "https://api.twelvedata.com"), key, limiter, log)

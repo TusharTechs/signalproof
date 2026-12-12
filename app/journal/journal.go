@@ -50,7 +50,7 @@ func (j *Journal) Commit(ctx context.Context, alerts []alert.Alert, states []Ent
 		if err != nil {
 			return err
 		}
-		defer stmt.Close()
+		defer func() { _ = stmt.Close() }()
 		for _, s := range states {
 			b, err := json.Marshal(s.State)
 			if err != nil {
@@ -75,7 +75,7 @@ func (j *Journal) States(ctx context.Context) (map[Key]condition.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[Key]condition.State{}
 	for rows.Next() {
 		var k Key

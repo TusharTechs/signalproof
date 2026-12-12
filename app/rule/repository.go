@@ -79,7 +79,7 @@ func (r *Repository) query(ctx context.Context, q string, args ...any) ([]Rule, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Rule
 	for rows.Next() {
 		var x Rule

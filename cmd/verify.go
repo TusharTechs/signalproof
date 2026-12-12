@@ -51,7 +51,7 @@ func verifyIndicators(ctx context.Context, symbols, intervals []string) error {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client := market.NewClient(env("TWELVEDATA_REST_URL", "https://api.twelvedata.com"), os.Getenv("TWELVEDATA_API_KEY"), market.NewCreditLimiter(600), log)
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(w, "SYMBOL\tINTERVAL\tINDICATOR\tCANDLE\tENGINE\tAPI\tDIFF\t")
+	_, _ = fmt.Fprintln(w, "SYMBOL\tINTERVAL\tINDICATOR\tCANDLE\tENGINE\tAPI\tDIFF\t")
 	worst := 0.0
 	for _, sym := range symbols {
 		for _, iv := range intervals {
@@ -109,7 +109,7 @@ func verifyIndicators(ctx context.Context, symbols, intervals []string) error {
 					ref := p.Values[out]
 					diff := math.Abs(mine-ref) / math.Max(math.Abs(ref), 1e-12) * 100
 					worst = math.Max(worst, diff)
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%.4f%%\t\n", sym, iv, spec.Label(), last.Time.Format("01-02 15:04"),
+					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%.4f%%\t\n", sym, iv, spec.Label(), last.Time.Format("01-02 15:04"),
 						strconv.FormatFloat(mine, 'g', 8, 64), strconv.FormatFloat(ref, 'g', 8, 64), diff)
 				}
 			}

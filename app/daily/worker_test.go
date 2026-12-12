@@ -39,7 +39,7 @@ func TestWorkerFiresOncePerFiringAndSharesCredits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	src := &countingSource{fixtureSource: loadFixture(t)}
 	data := NewData(src, log)

@@ -54,7 +54,7 @@ func Insert(ctx context.Context, tx *sql.Tx, alerts []Alert) error {
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 	for _, a := range alerts {
 		vals, err := json.Marshal(a.Values)
 		if err != nil {
@@ -85,7 +85,7 @@ func (r *Repository) List(ctx context.Context, userID string, since time.Time, l
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert

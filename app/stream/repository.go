@@ -48,7 +48,7 @@ func (r *Repository) Symbols(ctx context.Context) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string][]byte{}
 	for rows.Next() {
 		var s, b string

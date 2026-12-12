@@ -50,7 +50,7 @@ func loadtest(ctx context.Context, o loadOpts) error {
 		if err != nil {
 			return 0, nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var buf bytes.Buffer
 		_, _ = buf.ReadFrom(resp.Body)
 		return resp.StatusCode, buf.Bytes(), nil
@@ -136,7 +136,7 @@ func loadtest(ctx context.Context, o loadOpts) error {
 			} `json:"alerts"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&out)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil {
 			return err
 		}
