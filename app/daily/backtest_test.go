@@ -142,6 +142,30 @@ func TestPublicDailyCases(t *testing.T) {
 	}
 }
 
+func TestSeriesKeptUntilNextClose(t *testing.T) {
+	stock := market.SeriesMeta{Type: "Common Stock", Timezone: "America/New_York"}
+	crypto := market.SeriesMeta{Type: "Digital Currency", Timezone: "UTC"}
+	sat := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC) // Saturday
+	if got := lastCloseDate(stock, sat); got != "2026-12-11" {
+		t.Errorf("stock last close on Saturday = %s, want Friday 2026-12-11", got)
+	}
+	if got := nextClose(stock, sat).UTC(); !got.Equal(time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC)) {
+		t.Errorf("stock next close = %s, want Monday 16:00 New York", got)
+	}
+	if got := lastCloseDate(crypto, sat); got != "2026-12-11" {
+		t.Errorf("crypto last close = %s", got)
+	}
+	d := &Data{seriesTTL: 15 * time.Minute}
+	fresh := dailySeries{candles: []market.Candle{{Date: "2026-12-11"}}, meta: crypto}
+	if exp := d.seriesExpiry(fresh, sat); !exp.After(sat.Add(11 * time.Hour)) {
+		t.Errorf("up-to-date crypto series expires at %s, want after the next UTC midnight", exp)
+	}
+	stale := dailySeries{candles: []market.Candle{{Date: "2026-12-10"}}, meta: crypto}
+	if exp := d.seriesExpiry(stale, sat); exp != sat.Add(15*time.Minute) {
+		t.Errorf("stale series expires at %s, want in 15 minutes", exp)
+	}
+}
+
 func TestClosedOnlyDropsOpenCandle(t *testing.T) {
 	cs := []market.Candle{{Date: "2026-12-11"}, {Date: "2026-12-12"}}
 	crypto := market.SeriesMeta{Type: "Digital Currency", Timezone: "UTC"}

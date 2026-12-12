@@ -27,7 +27,7 @@ type Source interface {
 
 type entry struct {
 	mu      sync.Mutex
-	fetched time.Time
+	expires time.Time
 	val     any
 	err     error
 }
@@ -44,13 +44,16 @@ type Data struct {
 	cache     map[string]*entry
 }
 
-// NewData builds the cache. Daily series refresh every 15 minutes (a new candle closes once a day),
-// fundamentals every 6 hours (the task asks for no older than one day).
+// NewData builds the cache. A daily series is kept until its next candle closes once it holds the
+// latest closed candle, and re-checked every 15 minutes otherwise; fundamentals refresh every 6 hours
+// (the task asks for no older than one day).
 func NewData(src Source, log *slog.Logger) *Data {
 	return &Data{src: src, log: log, now: time.Now, seriesTTL: 15 * time.Minute, fieldTTL: 6 * time.Hour, cache: map[string]*entry{}}
 }
 
-func (d *Data) get(ctx context.Context, key string, ttl time.Duration, fetch func(context.Context) (any, error)) (any, error) {
+// get returns the cached value of key, fetching it when missing or expired.
+// expiry decides how long a fetched value stays fresh.
+func (d *Data) get(ctx context.Context, key string, expiry func(v any, now time.Time) time.Time, fetch func(context.Context) (any, error)) (any, error) {
 	d.mu.Lock()
 	e, ok := d.cache[key]
 	if !ok {
@@ -60,15 +63,73 @@ func (d *Data) get(ctx context.Context, key string, ttl time.Duration, fetch fun
 	d.mu.Unlock()
 	e.mu.Lock() // one fetch per key at a time: concurrent rules share it
 	defer e.mu.Unlock()
-	if !e.fetched.IsZero() && d.now().Sub(e.fetched) < ttl {
+	if d.now().Before(e.expires) {
 		return e.val, e.err
 	}
 	v, err := fetch(ctx)
 	if err != nil && !errors.Is(err, market.ErrNotFound) {
 		return nil, err // transient: do not cache
 	}
-	e.val, e.err, e.fetched = v, err, d.now()
+	e.val, e.err, e.expires = v, err, expiry(v, d.now())
 	return v, err
+}
+
+func (d *Data) ttl(t time.Duration) func(any, time.Time) time.Time {
+	return func(_ any, now time.Time) time.Time { return now.Add(t) }
+}
+
+// seriesExpiry keeps a daily series until the next candle can close once it already holds
+// the latest closed candle: credits are spent once per symbol per trading day.
+func (d *Data) seriesExpiry(v any, now time.Time) time.Time {
+	s, ok := v.(dailySeries)
+	if !ok || len(s.candles) == 0 {
+		return now.Add(d.seriesTTL)
+	}
+	if s.candles[len(s.candles)-1].Date >= lastCloseDate(s.meta, now) {
+		return nextClose(s.meta, now).Add(2 * time.Minute)
+	}
+	return now.Add(d.seriesTTL) // e.g. a holiday or a late candle: look again soon
+}
+
+// lastCloseDate is the date of the most recent daily candle that should be closed at now.
+func lastCloseDate(m market.SeriesMeta, now time.Time) string {
+	if m.IsAroundTheClock() {
+		return now.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	}
+	local := now.In(exchangeLoc(m))
+	day := local
+	if local.Hour() < 16 {
+		day = day.AddDate(0, 0, -1)
+	}
+	for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+		day = day.AddDate(0, 0, -1)
+	}
+	return day.Format(time.DateOnly)
+}
+
+// nextClose is when the next daily candle closes.
+func nextClose(m market.SeriesMeta, now time.Time) time.Time {
+	if m.IsAroundTheClock() {
+		return now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	}
+	local := now.In(exchangeLoc(m))
+	c := time.Date(local.Year(), local.Month(), local.Day(), 16, 0, 0, 0, local.Location())
+	if !local.Before(c) {
+		c = c.AddDate(0, 0, 1)
+	}
+	for c.Weekday() == time.Saturday || c.Weekday() == time.Sunday {
+		c = c.AddDate(0, 0, 1)
+	}
+	return c
+}
+
+func exchangeLoc(m market.SeriesMeta) *time.Location {
+	if m.Timezone != "" && !m.IsAroundTheClock() {
+		if l, err := time.LoadLocation(m.Timezone); err == nil {
+			return l
+		}
+	}
+	return time.UTC
 }
 
 // Candles returns closed daily candles, oldest first. The candle of the current
@@ -84,7 +145,7 @@ type dailySeries struct {
 }
 
 func (d *Data) series(ctx context.Context, symbol string) (dailySeries, error) {
-	v, err := d.get(ctx, "ts|"+symbol, d.seriesTTL, func(ctx context.Context) (any, error) {
+	v, err := d.get(ctx, "ts|"+symbol, d.seriesExpiry, func(ctx context.Context) (any, error) {
 		cs, meta, err := d.src.TimeSeries(ctx, symbol, indicator.DailyInterval, historyBars)
 		if err != nil {
 			return nil, err
@@ -112,13 +173,7 @@ func isCompany(meta market.SeriesMeta) bool {
 // closedOnly drops today's candle while it is open. Crypto and forex have a candle for
 // every UTC day; for exchanges, the candle of today closes at 16:00 exchange time.
 func closedOnly(cs []market.Candle, meta market.SeriesMeta, now time.Time) []market.Candle {
-	loc := time.UTC
-	if meta.Timezone != "" && !meta.IsAroundTheClock() {
-		if l, err := time.LoadLocation(meta.Timezone); err == nil {
-			loc = l
-		}
-	}
-	local := now.In(loc)
+	local := now.In(exchangeLoc(meta))
 	today := local.Format(time.DateOnly)
 	todayClosed := !meta.IsAroundTheClock() && local.Hour() >= 16
 	out := cs[:0:0]
@@ -133,7 +188,13 @@ func closedOnly(cs []market.Candle, meta market.SeriesMeta, now time.Time) []mar
 
 // Indicator returns an indicator's daily values by date, for the spec's output.
 func (d *Data) Indicator(ctx context.Context, symbol string, spec indicator.Spec) (map[string]float64, error) {
-	v, err := d.get(ctx, "ind|"+symbol+"|"+spec.SeriesKey(), d.seriesTTL, func(ctx context.Context) (any, error) {
+	s, err := d.series(ctx, symbol)
+	if err != nil {
+		return nil, err
+	}
+	// An indicator series is as fresh as the candles it is computed from.
+	expiry := func(_ any, now time.Time) time.Time { return d.seriesExpiry(s, now) }
+	v, err := d.get(ctx, "ind|"+symbol+"|"+spec.SeriesKey(), expiry, func(ctx context.Context) (any, error) {
 		return d.src.Indicator(ctx, symbol, spec, historyBars)
 	})
 	if err != nil {
@@ -187,7 +248,7 @@ func (d *Data) Field(ctx context.Context, symbol, path string) (float64, bool, e
 			return 0, false, nil
 		}
 	}
-	v, err := d.get(ctx, "field|"+symbol+"|"+endpoint, d.fieldTTL, func(ctx context.Context) (any, error) {
+	v, err := d.get(ctx, "field|"+symbol+"|"+endpoint, d.ttl(d.fieldTTL), func(ctx context.Context) (any, error) {
 		doc, err := d.src.Endpoint(ctx, endpoint, symbol)
 		var ae *market.APIError
 		if errors.As(err, &ae) && ae.Code != 429 && ae.Code < 500 {
