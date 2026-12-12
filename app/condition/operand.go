@@ -86,9 +86,6 @@ func parseValue(raw json.RawMessage) (Operand, error) {
 func (o valueOperand) Label() string               { return fmt.Sprintf("value(%g)", o.v) }
 func (o valueOperand) Interval() string            { return "" }
 func (o valueOperand) Resolve(Env) (float64, bool) { return o.v, true }
-func (o valueOperand) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string]float64{"value": o.v})
-}
 
 type priceOperand struct{}
 
