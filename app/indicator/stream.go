@@ -3,6 +3,7 @@ package indicator
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -26,6 +27,16 @@ var streamFactories = map[string]func(Spec) (Indicator, error){
 	"roc":    newROC,
 }
 
+// streamParams are the parameters each stream indicator understands, named as in the API.
+var streamParams = map[string][]string{
+	"sma":    {"time_period"},
+	"ema":    {"time_period"},
+	"rsi":    {"time_period"},
+	"macd":   {"fast_period", "slow_period", "signal_period"},
+	"bbands": {"time_period", "sd", "ma_type"},
+	"roc":    {"time_period"},
+}
+
 // StreamNames lists indicators the engine computes on the stream.
 func StreamNames() string {
 	n := make([]string, 0, len(streamFactories))
@@ -41,6 +52,17 @@ func New(s Spec) (Indicator, error) {
 	f, ok := streamFactories[s.Name]
 	if !ok {
 		return nil, fmt.Errorf("indicator %q is not available on the stream (%s), supported: %s; other API indicators work in daily rules with interval 1day", s.Name, s.Interval, StreamNames())
+	}
+	for k, v := range s.Params {
+		if k == "series_type" && strings.EqualFold(v, "close") {
+			continue
+		}
+		if !slices.Contains(streamParams[s.Name], k) {
+			if k == "series_type" {
+				return nil, fmt.Errorf("indicator %s: the stream computes on close prices, series_type %q is not supported", s.Name, v)
+			}
+			return nil, fmt.Errorf("indicator %s: unknown parameter %q, supported: %s", s.Name, k, strings.Join(streamParams[s.Name], ", "))
+		}
 	}
 	ind, err := f(s)
 	if err != nil {

@@ -54,7 +54,7 @@ func Parse(raw json.RawMessage) (*Condition, error) {
 	return c, nil
 }
 
-const maxDepth = 32
+const maxDepth = 1000
 
 func (c *Condition) parseNode(raw json.RawMessage, path string, depth int) (*Node, error) {
 	if depth > maxDepth {

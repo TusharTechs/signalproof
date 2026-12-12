@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"signalproof/app/condition"
@@ -95,7 +96,10 @@ func (r *Repository) query(ctx context.Context, q string, args ...any) ([]Rule, 
 		x.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 		c, err := condition.Parse(x.Condition)
 		if err != nil {
-			return nil, fmt.Errorf("rule %s condition: %w", x.ID, err)
+			// A rule stored by an older version that no longer parses must not stop
+			// every other rule from loading after a restart.
+			slog.Warn("skipping stored rule that no longer parses", "rule", x.ID, "err", err)
+			continue
 		}
 		x.Cond = c
 		out = append(out, x)

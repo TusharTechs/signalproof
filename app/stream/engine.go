@@ -205,12 +205,32 @@ func (e *Engine) warm(sym, interval string) {
 			delete(e.warming, key)
 			e.warmMu.Unlock()
 		}()
-		ctx, cancel := context.WithTimeout(e.ctx, 2*time.Minute)
-		defer cancel()
-		candles, _, err := e.warmer.TimeSeries(ctx, sym, interval, warmupBars)
-		if err != nil {
-			e.log.Warn("indicator warm-up failed", "symbol", sym, "interval", interval, "err", err)
-			return
+		// Retry until warmed: under credit pressure (many symbols after a restart)
+		// a fetch can wait out its minute or hit 429, and an unwarmed RSI(14) on 1h
+		// would otherwise stay unknown for hours.
+		var candles []market.Candle
+		for attempt, backoff := 1, 5*time.Second; ; attempt++ {
+			if !e.needsWarm(sym, interval) {
+				return
+			}
+			ctx, cancel := context.WithTimeout(e.ctx, 2*time.Minute)
+			var err error
+			candles, _, err = e.warmer.TimeSeries(ctx, sym, interval, warmupBars)
+			cancel()
+			if err == nil {
+				break
+			}
+			if errors.Is(err, market.ErrNotFound) || e.ctx.Err() != nil {
+				e.log.Warn("indicator warm-up failed", "symbol", sym, "interval", interval, "err", err)
+				return
+			}
+			e.log.Warn("indicator warm-up failed, retrying", "symbol", sym, "interval", interval, "attempt", attempt, "in", backoff, "err", err)
+			select {
+			case <-e.ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			backoff = min(backoff*2, 2*time.Minute)
 		}
 		e.do(sym, func(sh *shard) {
 			if s, ok := sh.symbols[sym]; ok {
@@ -221,6 +241,26 @@ func (e *Engine) warm(sym, interval string) {
 		})
 		e.log.Info("indicators warmed up", "symbol", sym, "interval", interval, "candles", len(candles))
 	}()
+}
+
+// needsWarm reports whether a live symbol still has an unwarmed series for interval.
+func (e *Engine) needsWarm(sym, interval string) bool {
+	res := make(chan bool, 1)
+	e.do(sym, func(sh *shard) {
+		s, ok := sh.symbols[sym]
+		if !ok {
+			res <- false
+			return
+		}
+		sr, ok := s.Series[interval]
+		res <- ok && !sr.Warmed
+	})
+	select {
+	case v := <-res:
+		return v
+	case <-e.ctx.Done():
+		return false
+	}
 }
 
 // Live handles a WebSocket tick. Blocking when the shard queue is full is the backpressure.
@@ -348,7 +388,8 @@ func (e *Engine) applyEval(ctx context.Context, sh *shard, ticks []market.Tick) 
 		syms = append(syms, symbolRow{symbol: name, state: b})
 	}
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].TriggeredAt.Before(alerts[j].TriggeredAt) })
-	if err := e.repo.Commit(ctx, alerts, rows, syms); err != nil {
+	// Ticks are already applied in memory: finish the write even if the client leaves.
+	if err := e.repo.Commit(context.WithoutCancel(ctx), alerts, rows, syms); err != nil {
 		return fmt.Errorf("commit eval ticks: %w", err)
 	}
 	e.evalTicks.Add(int64(len(ticks)))

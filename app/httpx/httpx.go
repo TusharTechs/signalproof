@@ -12,7 +12,7 @@ import (
 )
 
 // MaxBody bounds request bodies.
-const MaxBody = 8 << 20
+const MaxBody = 32 << 20
 
 // Error writes {"error": msg}.
 func Error(c *gin.Context, status int, msg string) {

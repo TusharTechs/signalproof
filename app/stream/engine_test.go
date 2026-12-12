@@ -206,3 +206,30 @@ func TestManyRulesOnlyOwnSymbol(t *testing.T) {
 		t.Fatalf("alerts = %d, want 200 (one per rule)", total)
 	}
 }
+
+func TestCrossingUsesTickBeforeRuleExisted(t *testing.T) {
+	h := newHarness(t, filepath.Join(t.TempDir(), "t.db"))
+	h.send(tick("EVAL:X", 1.0849, 0))
+	h.rule("u1", `{"symbols":["EVAL:X"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":1.085}}}`)
+	h.send(tick("EVAL:X", 1.0852, time.Second))
+	if n := len(h.alerts("u1")); n != 1 {
+		t.Fatalf("alerts = %d, want 1: the previous tick was below the level", n)
+	}
+	// A rule created while the price is already above must wait for a real crossing.
+	h.rule("u2", `{"symbols":["EVAL:X"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":1.085}}}`)
+	h.send(tick("EVAL:X", 1.0860, 2*time.Second))
+	if n := len(h.alerts("u2")); n != 0 {
+		t.Fatalf("alerts = %d, want 0 without a crossing", n)
+	}
+}
+
+func TestEvalCommitSurvivesClientDisconnect(t *testing.T) {
+	h := newHarness(t, filepath.Join(t.TempDir(), "t.db"))
+	h.rule("u1", `{"symbols":["EVAL:C"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = h.engine.Eval(ctx, []market.Tick{tick("EVAL:C", 1, 0)})
+	if n := len(h.alerts("u1")); n != 1 {
+		t.Fatalf("alerts = %d, want 1 even though the request context was cancelled", n)
+	}
+}

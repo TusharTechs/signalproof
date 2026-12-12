@@ -102,6 +102,14 @@ func (s *symbol) attach(r rule.Rule, st *condition.State) (needWarm []string) {
 			needWarm = append(needWarm, spec.Interval)
 		}
 	}
+	// "Crosses" compares with the symbol's previous tick, even if that tick came
+	// before the rule existed: seed the comparisons of a fresh rule from the current
+	// values, without firing.
+	if s.HasPrice && !st.Active && st.Gen == 0 && len(st.Prev) == 0 {
+		var seed condition.State
+		r.Cond.Evaluate(env{s}, &seed)
+		st.Prev = seed.Prev
+	}
 	return needWarm
 }
 
