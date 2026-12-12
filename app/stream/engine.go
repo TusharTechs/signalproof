@@ -286,6 +286,19 @@ func (e *Engine) Live(t market.Tick) {
 	}
 }
 
+// tickTime is the best-known time of a tick. Twelve Data's WebSocket stamps a price
+// with the minute it belongs to (15:04:00 for a price at 15:04:37), so inside that
+// minute the receive time is the precise one. EVAL: ticks keep their own timestamp.
+func tickTime(sym string, t market.Tick) time.Time {
+	if IsEval(sym) || t.Received.IsZero() {
+		return t.Time
+	}
+	if d := t.Received.Sub(t.Time); d >= 0 && d <= time.Minute+time.Second {
+		return t.Received.UTC()
+	}
+	return t.Time
+}
+
 // evaluate applies one tick and checks every rule of the symbol.
 func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Alert, []journal.Entry) {
 	s.observe(t.Time, t.Price)
@@ -300,7 +313,7 @@ func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Ale
 				RuleID:      re.rule.ID,
 				UserID:      re.rule.UserID,
 				Symbol:      s.Name,
-				TriggeredAt: t.Time,
+				TriggeredAt: tickTime(s.Name, t),
 				ReceivedAt:  t.Received,
 				DetectedAt:  now,
 				Values:      res.Values,
