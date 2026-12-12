@@ -465,7 +465,7 @@ async function pollStatus() {
   try {
     const s = await api("GET", "/status");
     const st = s.stream, ok = st.connected;
-    $("#stream").replaceChildren(el("span", {class: "dot " + (ok ? "ok" : "bad")}), el("span", {}, ok ? `live · ${st.symbols} symbols · ${st.ticks.toLocaleString()} ticks` : "stream offline"));
+    $("#stream").replaceChildren(el("span", {class: "dot " + (ok ? "ok" : "bad")}), el("span", {title: st.refused?.length ? "not streamed by the provider: " + st.refused.join(", ") : ""}, ok ? `live · ${st.symbols} symbols · ${st.ticks.toLocaleString()} ticks${st.refused?.length ? ` · ${st.refused.length} refused` : ""}` : "stream offline"));
     $("#engine").replaceChildren("tick p99 ", el("b", {}, `${s.engine.tick_latency_p99_ms.toFixed(2)} ms`), ` · ${s.engine.rule_symbol_pairs} rule·symbol`);
     $("#credits").replaceChildren("credits ", el("b", {}, `${s.credits.used_this_minute}/${s.credits.limit_per_minute}`), "/min");
     $("#ticker").replaceChildren(...(s.quotes || []).filter(q => q.price).map(q => {

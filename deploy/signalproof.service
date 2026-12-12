@@ -11,7 +11,7 @@ Environment=PORT=8080 DB_PATH=/var/lib/signalproof/signalproof.db
 ExecStart=/usr/local/bin/signalproof serve
 # kill -9 in the demo: systemd brings the engine back within a second.
 Restart=always
-RestartSec=1
+RestartSec=200ms
 LimitNOFILE=65536
 
 [Install]

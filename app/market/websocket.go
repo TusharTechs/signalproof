@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,7 +35,8 @@ type Stream struct {
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
-	symbols map[string]int // symbol -> number of holders
+	symbols map[string]int  // symbol -> number of holders
+	refused map[string]bool // symbols the provider refused to subscribe
 
 	connected   atomic.Bool
 	reconnects  atomic.Int64
@@ -44,7 +46,7 @@ type Stream struct {
 
 // NewStream builds a stream; url is normally wss://ws.twelvedata.com/v1/quotes/price.
 func NewStream(url, key string, sink TickSink, log *slog.Logger) *Stream {
-	return &Stream{url: url, key: key, sink: sink, log: log, symbols: map[string]int{}}
+	return &Stream{url: url, key: key, sink: sink, log: log, symbols: map[string]int{}, refused: map[string]bool{}}
 }
 
 // StreamStatus is reported by the status endpoint and the UI.
@@ -54,14 +56,20 @@ type StreamStatus struct {
 	Reconnects int64     `json:"reconnects"`
 	Ticks      int64     `json:"ticks"`
 	LastTick   time.Time `json:"last_tick,omitempty"`
+	Refused    []string  `json:"refused,omitempty"` // symbols the provider would not stream
 }
 
 // Status returns a snapshot.
 func (s *Stream) Status() StreamStatus {
 	s.mu.Lock()
 	n := len(s.symbols)
+	refused := make([]string, 0, len(s.refused))
+	for sym := range s.refused {
+		refused = append(refused, sym)
+	}
 	s.mu.Unlock()
-	st := StreamStatus{Connected: s.connected.Load(), Symbols: n, Reconnects: s.reconnects.Load(), Ticks: s.ticks.Load()}
+	sort.Strings(refused)
+	st := StreamStatus{Connected: s.connected.Load(), Symbols: n, Reconnects: s.reconnects.Load(), Ticks: s.ticks.Load(), Refused: refused}
 	if ms := s.lastTickUTC.Load(); ms > 0 {
 		st.LastTick = time.UnixMilli(ms).UTC()
 	}
@@ -94,6 +102,7 @@ func (s *Stream) Unsubscribe(symbols ...string) {
 		s.symbols[sym]--
 		if s.symbols[sym] == 0 {
 			delete(s.symbols, sym)
+			delete(s.refused, sym)
 			gone = append(gone, sym)
 		}
 	}
@@ -230,6 +239,18 @@ func (s *Stream) session(ctx context.Context) error {
 			s.sink(Tick{Symbol: m.Symbol, Price: p, Time: t, Received: time.Now().UTC()})
 		case "subscribe-status":
 			s.log.Info("subscribe status", "status", m.Status, "success", string(m.Success), "fails", string(m.Fails))
+			var fails []struct {
+				Symbol string `json:"symbol"`
+			}
+			if json.Unmarshal(m.Fails, &fails) == nil && len(fails) > 0 {
+				s.mu.Lock()
+				for _, f := range fails {
+					if s.symbols[f.Symbol] > 0 {
+						s.refused[f.Symbol] = true
+					}
+				}
+				s.mu.Unlock()
+			}
 		case "heartbeat":
 		default:
 			if m.Status == "error" || m.Message != "" {
