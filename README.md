@@ -8,6 +8,19 @@ also across `kill -9`**.
 
 **Live:** https://34-218-90-156.sslip.io (UI) · [`/openapi.json`](https://34-218-90-156.sslip.io/openapi.json) · [`/status`](https://34-218-90-156.sslip.io/status)
 
+**AI agents:** the engine is also an **MCP server**. Connect any agent with one line and manage alerts in plain words:
+
+```bash
+claude mcp add --transport http signalproof https://34-218-90-156.sslip.io/mcp
+```
+
+> "Alert me when ETH crosses 4,000 while its 5-minute RSI is under 40, and backtest an AAPL 20-day SMA crossover first."
+
+The agent gets six tools (`create_alert_rule`, `backtest_rule`, `list_rules`, `delete_rule`, `get_alerts`,
+`engine_status`), the whole rule grammar in the `initialize` instructions, and errors that name the exact path to
+fix (`condition.all[1].op: unknown operator "above"`), so it corrects itself. Its calls stream live into the UI's
+agent panel. Models without MCP read [`/llms.txt`](https://34-218-90-156.sslip.io/llms.txt).
+
 **Design:** [docs/DESIGN.md](docs/DESIGN.md) has the promises, the decisions with the alternatives that lost, the
 exactly-once argument crash point by crash point, and the trade-offs.
 
@@ -25,7 +38,7 @@ exactly-once argument crash point by crash point, and the trade-offs.
 | 6. Fundamentals | ✅ | public evals: fundamentals 3/3 (`field` into `/earnings`, field vs field, ETF path missing) |
 | 7. Thousands of instruments under load | ✅ | credit budget per clock minute, one cached series per symbol shared by all rules and users. `app/market/credits_test.go` bursts 600 symbol requests from 64 goroutines at a fake API with a per-window budget: zero 429s, never over budget; with a key whose real budget is smaller (shared key), 429s are waited out and no call fails. Not run against thousands of real symbols, to spare the shared feed |
 | 8. News and earnings | ✅ | `{"news": {"contains": "dividend"}}` fires once per new headline about the symbol (`/press_releases`, polled once per symbol for all rules); earnings via `field` (any `/earnings` path) in backtests and live daily rules |
-| 9. UI | ✅ | rule builder with templates and nested ALL/ANY groups, backtest before saving, plain-English rule list, live alert feed |
+| 9. UI | ✅ | rule builder with templates and nested ALL/ANY groups; live price chart with each rule's levels and alert markers; sparkline ticker; backtest before saving with a timeline of firings; plain-English rule list; live alert feed with engine latency; live AI-agent activity |
 
 Public eval run against the deployment (`python3 run_evals.py --url https://34-218-90-156.sslip.io`):
 
@@ -85,6 +98,7 @@ only `testing`.
 | `app/news` | news rules: one feed poll per symbol, one alert per new headline |
 | `app/journal` | the one place where alerts are committed together with rule state |
 | `app/rule`, `app/alert` | rules CRUD and alert history |
+| `app/agent` | MCP server (`/mcp`, Streamable HTTP, stateless JSON-RPC), `/llms.txt`, agent activity feed |
 
 **Extending.** A new operand is one parser in `condition/operand.go`'s `operandParsers`; a new operator is one
 line in `condition/operator.go`; a new stream indicator is one factory in `indicator/stream.go`. Validation
@@ -193,6 +207,7 @@ Coverage across `app/` (`go test -coverpkg=./app/... ./...`) is 82%.
 | `news` | once per headline, the filter, one poll shared by all rules, no repeats after restart |
 | `market` | REST error mapping, 429s waited out, key redaction, the credit budget under a 600-request burst, budget isolation, the WebSocket session (reconnect, resubscribe, refused symbols) |
 | `rule`, `alert`, `server` | validation and normalization, alert format, the real router and engine over HTTP, `/status` |
+| `agent` | MCP handshake, every tool against the real services, tool errors naming the path, activity feed, `llms.txt` |
 
 ## Measurements
 

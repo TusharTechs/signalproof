@@ -62,6 +62,10 @@
       }
     },
     "/status": {"get": {"summary": "Engine health: stream connection, tick latency, credits, daily worker, latest quotes", "responses": {"200": {"description": "Status"}}}},
+    "/history": {"get": {"summary": "Recent prices of a watched symbol (at most one per second, last 10 minutes), for charts", "parameters": [{"name": "symbol", "in": "query", "required": true, "schema": {"type": "string"}, "example": "EUR/USD"}], "responses": {"200": {"description": "{\"symbol\", \"points\": [[unix_ms, price], ...]}"}, "400": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"}}}},
+    "/mcp": {"post": {"summary": "Model Context Protocol server for AI agents (Streamable HTTP, stateless JSON-RPC 2.0, protocol 2025-06-18). Tools: create_alert_rule, backtest_rule, list_rules, delete_rule, get_alerts, engine_status", "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}, "example": {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}}}}, "responses": {"200": {"description": "JSON-RPC response"}, "202": {"description": "Notification accepted"}}}},
+    "/llms.txt": {"get": {"summary": "Plain-text guide to this API for language models", "responses": {"200": {"description": "text/plain"}}}},
+    "/agent/activity": {"get": {"summary": "Recent MCP tool calls by agents, newest first", "responses": {"200": {"description": "{\"activity\": [...]}"}}}},
     "/healthz": {"get": {"summary": "Liveness", "responses": {"200": {"description": "ok"}}}}
   },
   "components": {
