@@ -70,7 +70,7 @@ func (s StatusSource) snapshot(ctx context.Context) gin.H {
 		"engine":   s.Engine.Stats(),
 		"daily":    s.Daily.Stats(),
 		"news":     s.News.Stats(),
-		"credits":  gin.H{"used_this_minute": minute, "limit_per_minute": limit, "used_total": total},
+		"credits":  gin.H{"used_this_minute": minute, "limit_per_minute": limit, "used_total": total, "budgets": s.Credits.Budgets()},
 		"alerts":   alerts,
 		"quotes":   s.Engine.Quotes(),
 	}

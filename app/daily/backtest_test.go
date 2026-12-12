@@ -114,7 +114,7 @@ func TestPublicDailyCases(t *testing.T) {
 	}
 	data := NewData(loadFixture(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	data.now = func() time.Time { return time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC) }
-	bt := NewBacktester(data)
+	bt := NewBacktester(data, nil)
 
 	for _, c := range append(cases.Daily, cases.Fundamentals...) {
 		t.Run(c.ID, func(t *testing.T) {

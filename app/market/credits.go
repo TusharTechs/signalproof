@@ -16,6 +16,57 @@ type CreditLimiter struct {
 	used   int
 	total  int64
 	now    func() time.Time
+
+	budgets []*Budget // caps for parts of the engine, inside limit
+}
+
+// Budget caps what one part of the engine (stream warm-ups, daily rules, news,
+// backtests) may spend per minute, inside the key's total. Caps may add up to more
+// than the total; what they guarantee is that no single part can take all of it, so
+// a large backtest never starves live indicator warm-ups, and the other way round.
+type Budget struct {
+	Name string
+	own  *CreditLimiter
+}
+
+type budgetKey struct{}
+
+// WithBudget charges every API call made with ctx to b as well as to the key total.
+func WithBudget(ctx context.Context, b *Budget) context.Context {
+	if b == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, budgetKey{}, b)
+}
+
+// Budget adds a per-minute cap for one part of the engine.
+func (l *CreditLimiter) Budget(name string, limit int) *Budget {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := &Budget{Name: name, own: &CreditLimiter{limit: min(limit, l.limit), window: l.window, now: l.now}}
+	l.budgets = append(l.budgets, b)
+	return b
+}
+
+// BudgetStats is one budget's usage, reported by /status.
+type BudgetStats struct {
+	Name     string `json:"name"`
+	Used     int    `json:"used_this_minute"`
+	Limit    int    `json:"limit_per_minute"`
+	UsedEver int64  `json:"used_total"`
+}
+
+// Budgets reports every budget's usage.
+func (l *CreditLimiter) Budgets() []BudgetStats {
+	l.mu.Lock()
+	bs := append([]*Budget(nil), l.budgets...)
+	l.mu.Unlock()
+	out := make([]BudgetStats, 0, len(bs))
+	for _, b := range bs {
+		used, total, limit := b.own.Stats()
+		out = append(out, BudgetStats{Name: b.Name, Used: used, Limit: limit, UsedEver: total})
+	}
+	return out
 }
 
 // NewCreditLimiter allows limit credits per clock minute.
@@ -24,7 +75,17 @@ func NewCreditLimiter(limit int) *CreditLimiter {
 }
 
 // Acquire takes one credit, waiting for the next minute when the budget is spent.
+// A call made with WithBudget first takes a credit from that budget.
 func (l *CreditLimiter) Acquire(ctx context.Context) error {
+	if b, ok := ctx.Value(budgetKey{}).(*Budget); ok {
+		if err := b.own.wait(ctx); err != nil {
+			return err
+		}
+	}
+	return l.wait(ctx)
+}
+
+func (l *CreditLimiter) wait(ctx context.Context) error {
 	for {
 		wait := l.try()
 		if wait == 0 {

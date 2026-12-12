@@ -25,6 +25,16 @@ import (
 	"signalproof/app/stream"
 )
 
+// Credit caps per part of the engine, in percent of CREDITS_PER_MINUTE. They add up
+// to more than 100 on purpose: a part can use credits the others leave idle, but no
+// part can take more than its cap, so none of them can starve the rest.
+const (
+	budgetWarmups   = 50 // stream indicator warm-ups (/time_series, once per symbol and interval)
+	budgetDaily     = 40 // live daily rules: series, indicators, fundamentals
+	budgetNews      = 10 // /press_releases, one call per symbol per poll
+	budgetBacktests = 30 // backtests requested through the API and the UI
+)
+
 func init() {
 	root.AddCommand(&cobra.Command{
 		Use:   "serve",
@@ -59,6 +69,12 @@ func serve(parent context.Context) error {
 	defer func() { _ = db.Close() }()
 
 	limiter := market.NewCreditLimiter(credits)
+	// Per-minute caps inside the key's total: no single part of the engine can spend
+	// it all, so a burst of backtests never starves live warm-ups and the other way round.
+	warmups := limiter.Budget("stream_warmups", credits*budgetWarmups/100)
+	dailyRules := limiter.Budget("daily_rules", credits*budgetDaily/100)
+	newsPolls := limiter.Budget("news", credits*budgetNews/100)
+	backtests := limiter.Budget("backtests", credits*budgetBacktests/100)
 	client := market.NewClient(env("TWELVEDATA_REST_URL", "https://api.twelvedata.com"), key, limiter, log)
 
 	var engine *stream.Engine
@@ -66,7 +82,7 @@ func serve(parent context.Context) error {
 		func(t market.Tick) { engine.Live(t) }, log)
 	jr := journal.New(db)
 	engine = stream.New(stream.NewRepository(db, jr), client, ws, log)
-	if err := engine.Start(ctx); err != nil {
+	if err := engine.Start(market.WithBudget(ctx, warmups)); err != nil {
 		return err
 	}
 
@@ -84,15 +100,15 @@ func serve(parent context.Context) error {
 	}
 	log.Info("rules loaded", "count", n)
 	go ws.Run(ctx)
-	go worker.Run(ctx)
-	go newsWorker.Run(ctx)
+	go worker.Run(market.WithBudget(ctx, dailyRules))
+	go newsWorker.Run(market.WithBudget(ctx, newsPolls))
 
 	alerts := alert.NewRepository(db)
 	router := server.New(log,
 		server.StatusSource{Engine: engine, Stream: ws, Daily: worker, News: newsWorker, Credits: limiter, Alerts: alerts.Count, Started: time.Now()},
 		rule.NewController(rules, log),
 		alert.NewController(alerts, log),
-		daily.NewController(daily.NewBacktester(data), rules, log),
+		daily.NewController(daily.NewBacktester(data, backtests), rules, log),
 		stream.NewController(engine, os.Getenv("EVAL_TOKEN"), log),
 	)
 

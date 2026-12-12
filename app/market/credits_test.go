@@ -100,3 +100,40 @@ func TestCreditBudgetSharedKeyWaitsOut429s(t *testing.T) {
 		t.Errorf("expected some 429s from the smaller real budget")
 	}
 }
+
+func TestBudgetCapsOnePartButNotTheOthers(t *testing.T) {
+	total := NewCreditLimiter(20)
+	total.window = 200 * time.Millisecond
+	backtests := total.Budget("backtests", 5)
+	warmups := total.Budget("stream_warmups", 15)
+	time.Sleep(total.untilNext(time.Now())) // start at the beginning of a window
+
+	// A burst of backtests can take only its cap within one window...
+	btCtx, cancel := context.WithTimeout(WithBudget(context.Background(), backtests), 20*time.Millisecond)
+	defer cancel()
+	got := 0
+	for total.Acquire(btCtx) == nil {
+		got++
+	}
+	if got != 5 {
+		t.Fatalf("backtests took %d credits in one window, want their cap of 5", got)
+	}
+	// ...and warm-ups still get theirs right away, without waiting for the next window.
+	start := time.Now()
+	wCtx := WithBudget(context.Background(), warmups)
+	for range 15 {
+		if err := total.Acquire(wCtx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if waited := time.Since(start); waited > 100*time.Millisecond {
+		t.Errorf("warm-ups waited %s behind backtests", waited)
+	}
+	stats := map[string]BudgetStats{}
+	for _, b := range total.Budgets() {
+		stats[b.Name] = b
+	}
+	if stats["backtests"].UsedEver != 5 || stats["stream_warmups"].UsedEver != 15 {
+		t.Errorf("budget stats = %+v", stats)
+	}
+}

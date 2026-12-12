@@ -130,6 +130,18 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
 - Every REST call takes one credit from a **per-clock-minute budget** (`CREDITS_PER_MINUTE`, default 610). When the
   minute is spent, callers wait for the next minute. On `429` the limiter marks the minute as spent and the call
   waits for the next minute instead of retrying right away; a 429 delays a call, it never fails it.
+- **Budgets per part of the engine** (`cmd/serve.go`), caps inside the key's total, shown in `/status`:
+
+  | Budget | Cap per minute | Spends on |
+  | --- | --- | --- |
+  | `stream_warmups` | 50% (305) | one `/time_series` per live (symbol, interval) with indicator rules |
+  | `daily_rules` | 40% (244) | daily series, indicators and fundamentals of live daily rules |
+  | `news` | 10% (61) | one `/press_releases` per symbol per poll |
+  | `backtests` | 30% (183) | backtests from the API and the UI |
+
+  The caps add up to more than 100% on purpose: a part may use credits the others leave idle, but none can take
+  more than its cap, so a burst of backtests never starves live warm-ups (tested in `app/market/credits_test.go`).
+  A call is charged to its budget through its `context`, so shared caches stay shared.
 - Daily data is cached per **symbol** and per **(symbol, indicator)**, shared by every rule and user:
   1,000 users with rules on AAPL cost one `/time_series` call per refresh, not 1,000. Daily series refresh every
   15 minutes (a new candle closes once a day); fundamentals every 6 hours ("no older than one day").

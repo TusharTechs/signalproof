@@ -42,14 +42,20 @@ type UnsupportedError struct{ Msg string }
 func (e *UnsupportedError) Error() string { return e.Msg }
 
 // Backtester replays rules over daily candles.
-type Backtester struct{ data *Data }
+type Backtester struct {
+	data   *Data
+	budget *market.Budget // credits of backtests, apart from live rules
+}
 
-// NewBacktester builds a backtester.
-func NewBacktester(data *Data) *Backtester { return &Backtester{data: data} }
+// NewBacktester builds a backtester that charges its API calls to budget (may be nil).
+func NewBacktester(data *Data, budget *market.Budget) *Backtester {
+	return &Backtester{data: data, budget: budget}
+}
 
 // Run evaluates r over the last days closed candles of each symbol, with the same
 // evaluator and firing semantics as live: fire when the condition becomes true.
 func (b *Backtester) Run(ctx context.Context, r rule.Rule, days int) (BacktestResult, error) {
+	ctx = market.WithBudget(ctx, b.budget)
 	if days < 1 || days > MaxDays {
 		return BacktestResult{}, &UnsupportedError{fmt.Sprintf("days must be from 1 to %d", MaxDays)}
 	}

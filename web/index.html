@@ -468,6 +468,7 @@ async function pollStatus() {
     $("#stream").replaceChildren(el("span", {class: "dot " + (ok ? "ok" : "bad")}), el("span", {title: st.refused?.length ? "not streamed by the provider: " + st.refused.join(", ") : ""}, ok ? `live · ${st.symbols} symbols · ${st.ticks.toLocaleString()} ticks${st.refused?.length ? ` · ${st.refused.length} refused` : ""}` : "stream offline"));
     $("#engine").replaceChildren("tick p99 ", el("b", {}, `${s.engine.tick_latency_p99_ms.toFixed(2)} ms`), ` · ${s.engine.rule_symbol_pairs} rule·symbol`);
     $("#credits").replaceChildren("credits ", el("b", {}, `${s.credits.used_this_minute}/${s.credits.limit_per_minute}`), "/min");
+    $("#credits").title = (s.credits.budgets || []).map(b => `${b.name.replace("_", " ")}: ${b.used_this_minute}/${b.limit_per_minute} this minute, ${b.used_total} total`).join("\n");
     $("#ticker").replaceChildren(...(s.quotes || []).filter(q => q.price).map(q => {
       const dir = lastPx[q.symbol] === undefined ? "" : q.price > lastPx[q.symbol] ? "up" : q.price < lastPx[q.symbol] ? "down" : "";
       lastPx[q.symbol] = q.price;
