@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -59,5 +61,23 @@ func TestOpenMigratesAnOlderDatabase(t *testing.T) {
 			t.Errorf("defaults = %q %q", recv, info)
 		}
 		_ = db.Close()
+	}
+}
+
+func TestOpenRefusesWhatIsNotADatabase(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(context.Background(), filepath.Join(file, "s.db")); err == nil {
+		t.Error("a path under a file must fail, not run without storage")
+	}
+	junk := filepath.Join(dir, "junk.db")
+	if err := os.WriteFile(junk, []byte(strings.Repeat("this is not sqlite ", 512)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(context.Background(), junk); err == nil {
+		t.Error("a file that is not a SQLite database must fail at start, not lose alerts later")
 	}
 }

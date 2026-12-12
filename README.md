@@ -54,7 +54,7 @@ after kill -9: restart 3/3 · Level 3 (Restart): pass, 15/15
 ```bash
 cp .env.example .env               # put TWELVEDATA_API_KEY in it
 go run . serve                     # http://localhost:8080
-go test -race ./...                # 116 tests, 90% statement coverage across app/ (see "Tests" below)
+go test -race ./...                # 123 tests, 91% statement coverage across app/ (see "Tests" below)
 go run . verify-indicators         # level 4: engine indicators vs the API
 go run . loadtest --url http://localhost:8080 --users 1000 --rules 30 --symbols 2000
 ```
@@ -200,7 +200,8 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
 ## Tests
 
 `go test -race ./...` runs offline in about 10 seconds; CI runs it with `gofmt` and `go vet` on every push.
-116 test functions; coverage across `app/` (`go test -coverpkg=./app/... ./app/...`) is 90%.
+123 test functions; coverage across `app/` (`go test -coverpkg=./app/... ./app/...`) is 91%. What is left is mostly
+the database or network failing mid-call, where the code logs and returns the error.
 
 **Checked against an independent model.** `TestEngineMatchesAReferenceModel` feeds random rules (`all`/`any` nested
 to depth 4, all six operators) and random `EVAL:` ticks (integer prices, so ties are common; equal timestamps) to
@@ -212,12 +213,12 @@ three with a real `kill -9`) also matched exactly.
 | Package | What the tests prove |
 | --- | --- |
 | `condition` | firing on the edge, crossings, no short-circuit in `all`/`any`, unknown values, every operator at its boundary, nesting to depth 1000 (1001 refused), error paths into the tree, separate crossing state per comparison, news rules |
-| `indicator` | each stream indicator against a reference implementation; ready after exactly its period; warm-up long enough for every indicator; RSI on one-way markets, flat bands, zero bases; spec parsing and stream validation messages; daily indicators checked against the API's catalogue |
-| `stream` | identical alerts to an independent reference model over random rules and ticks, across a simulated `kill -9`; exactly once across simulated `kill -9`; crossing state across restart; all-or-nothing eval requests; indicators on closed candles; live warm-up, subscription and arrival-time `triggered_at`; candle corrections; fail-stop; every `/eval/ticks` error, timestamp formats and the token; `/history` |
+| `indicator` | each stream indicator against a reference implementation; ready after exactly its period; warm-up long enough for every indicator; RSI on one-way markets, flat bands, zero bases; every output name accepted and look-alikes (`signal`, `upper`) refused; spec parsing and stream validation messages; daily indicators checked against the API's catalogue |
+| `stream` | identical alerts to an independent reference model over random rules and ticks, across a simulated `kill -9`; exactly once across simulated `kill -9`; crossing state across restart; all-or-nothing eval requests; indicators on closed candles; live warm-up, subscription and arrival-time `triggered_at`; candle corrections; fail-stop; every `/eval/ticks` error, timestamp formats and the token; `/history`; rules sharing an indicator until the last one goes; the last live rule releases its subscription and memory; warm-up retried after a 429, not after an unknown symbol |
 | `daily` | all 16 public daily and fundamentals cases offline from recorded candles; the backtest endpoint and its errors; the live worker fires once, shares credits, checks new rules at once and forgets deleted ones; transient errors retried, missing data remembered; fundamentals paths; no company reports for ETFs, funds, crypto, forex; trading days across weekends |
 | `news` | once per headline, the filter, one poll shared by all rules, no repeats after restart; a failing symbol does not hold up the others and catches up; no polling (no credits) once rules are deleted |
 | `market` | REST error mapping, 429s waited out, key redaction, the credit budget under a 600-request burst, budget isolation, the WebSocket session (reconnect, resubscribe, refused symbols); indicator, news and fundamentals parsing |
-| `journal`, `store` | alerts and state commit together or not at all; a replayed firing is not duplicated; no state for deleted rules; durable pragmas; migrating an older database |
+| `journal`, `store` | alerts and state commit together or not at all; a replayed firing is not duplicated; no state for deleted rules; durable pragmas; migrating an older database; refusing a path or file that is not a database |
 | `rule`, `alert`, `server` | validation and normalization; users see only their own rules and alerts; watchers and start-up activation; delete keeps alerts as history; a stored rule that no longer parses does not block the rest; `since`/`limit`; the real router and engine over HTTP, `/status`; `openapi.json` describes every route the server answers and nothing else |
 | `agent` | MCP handshake and version negotiation, batches and notifications, JSON-RPC errors, no SSE stream, every tool against the real services, tool errors naming the path, bounded activity feed, `llms.txt` |
 
