@@ -47,6 +47,9 @@ func (f *fixtureSource) TimeSeries(_ context.Context, symbol, _ string, _ int) (
 		return nil, market.SeriesMeta{}, fmt.Errorf("%w: %s", market.ErrNotFound, symbol)
 	}
 	meta := market.SeriesMeta{Type: "Common Stock", Timezone: "America/New_York"}
+	if symbol == "SPY" {
+		meta.Type = "ETF"
+	}
 	if strings.Contains(symbol, "/") {
 		meta = market.SeriesMeta{Type: "Digital Currency", Timezone: "UTC"}
 	}
@@ -80,6 +83,8 @@ func (f *fixtureSource) Endpoint(_ context.Context, endpoint, symbol string) (an
 		if doc, ok := f.Earnings[symbol]; ok {
 			return doc, nil
 		}
+		// The real API answers with earnings rows even for SPY; the type must decide.
+		return map[string]any{"earnings": []any{map[string]any{"surprise_prc": 13.45}}}, nil
 	}
 	return nil, market.ErrNotFound
 }

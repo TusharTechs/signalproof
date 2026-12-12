@@ -74,17 +74,39 @@ func (d *Data) get(ctx context.Context, key string, ttl time.Duration, fetch fun
 // Candles returns closed daily candles, oldest first. The candle of the current
 // trading day is still open and never counts.
 func (d *Data) Candles(ctx context.Context, symbol string) ([]market.Candle, error) {
+	s, err := d.series(ctx, symbol)
+	return s.candles, err
+}
+
+type dailySeries struct {
+	candles []market.Candle
+	meta    market.SeriesMeta
+}
+
+func (d *Data) series(ctx context.Context, symbol string) (dailySeries, error) {
 	v, err := d.get(ctx, "ts|"+symbol, d.seriesTTL, func(ctx context.Context) (any, error) {
 		cs, meta, err := d.src.TimeSeries(ctx, symbol, indicator.DailyInterval, historyBars)
 		if err != nil {
 			return nil, err
 		}
-		return closedOnly(cs, meta, d.now()), nil
+		return dailySeries{candles: closedOnly(cs, meta, d.now()), meta: meta}, nil
 	})
 	if err != nil {
-		return nil, err
+		return dailySeries{}, err
 	}
-	return v.([]market.Candle), nil
+	return v.(dailySeries), nil
+}
+
+// companyEndpoints describe a company's reports: they do not exist for funds,
+// ETFs, crypto or forex even when the API answers with data for them.
+var companyEndpoints = map[string]bool{
+	"earnings": true, "income_statement": true, "balance_sheet": true, "cash_flow": true, "earnings_estimate": true,
+	"revenue_estimate": true, "eps_trend": true, "eps_revisions": true, "growth_estimates": true,
+}
+
+func isCompany(meta market.SeriesMeta) bool {
+	t := strings.ToLower(meta.Type)
+	return !meta.IsAroundTheClock() && !strings.Contains(t, "etf") && !strings.Contains(t, "fund") && !strings.Contains(t, "index")
 }
 
 // closedOnly drops today's candle while it is open. Crypto and forex have a candle for
@@ -156,6 +178,15 @@ func pickOutput(vals map[string]float64, spec indicator.Spec) (float64, bool) {
 func (d *Data) Field(ctx context.Context, symbol, path string) (float64, bool, error) {
 	parts := strings.Split(path, ".")
 	endpoint := parts[0]
+	if companyEndpoints[endpoint] {
+		s, err := d.series(ctx, symbol) // cached: the type comes with the candles
+		if err != nil {
+			return 0, false, err
+		}
+		if !isCompany(s.meta) {
+			return 0, false, nil
+		}
+	}
 	v, err := d.get(ctx, "field|"+symbol+"|"+endpoint, d.fieldTTL, func(ctx context.Context) (any, error) {
 		doc, err := d.src.Endpoint(ctx, endpoint, symbol)
 		var ae *market.APIError
