@@ -218,6 +218,9 @@ type State struct {
 	Active bool          `json:"active"` // condition was true at the last evaluation
 	Gen    int64         `json:"gen"`    // number of firings so far; part of the alert id
 	Prev   map[int]*Pair `json:"prev,omitempty"`
+	// Cursor is the last observation evaluated when it is not implied by the input
+	// order, e.g. the date of the last daily candle a daily rule has seen.
+	Cursor string `json:"cursor,omitempty"`
 }
 
 // Result of evaluating one tick or candle.

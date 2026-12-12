@@ -17,6 +17,7 @@ import (
 
 	"signalproof/app/alert"
 	"signalproof/app/condition"
+	"signalproof/app/journal"
 	"signalproof/app/market"
 	"signalproof/app/rule"
 )
@@ -57,7 +58,7 @@ type Engine struct {
 	evalMu sync.Mutex // eval requests are all-or-nothing: validate, then apply, one at a time
 
 	statesMu sync.Mutex
-	states   map[stateKey]condition.State // persisted state, consumed when rules attach
+	states   map[journal.Key]condition.State // persisted state, consumed when rules attach
 
 	warmMu  sync.Mutex
 	warming map[string]bool
@@ -79,7 +80,7 @@ func New(repo *Repository, warmer Warmer, subs Subscriber, log *slog.Logger) *En
 // Start restores persisted state and runs the shards until ctx ends.
 func (e *Engine) Start(ctx context.Context) error {
 	e.ctx = ctx
-	states, err := e.repo.States(ctx)
+	states, err := e.repo.journal.States(ctx)
 	if err != nil {
 		return fmt.Errorf("load rule state: %w", err)
 	}
@@ -180,7 +181,7 @@ func (e *Engine) RuleRemoved(r rule.Rule) {
 func (e *Engine) takeState(ruleID, sym string) *condition.State {
 	e.statesMu.Lock()
 	defer e.statesMu.Unlock()
-	k := stateKey{ruleID, sym}
+	k := journal.Key{Rule: ruleID, Symbol: sym}
 	if st, ok := e.states[k]; ok {
 		delete(e.states, k)
 		return &st
@@ -246,11 +247,11 @@ func (e *Engine) Live(t market.Tick) {
 }
 
 // evaluate applies one tick and checks every rule of the symbol.
-func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Alert, []stateRow) {
+func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Alert, []journal.Entry) {
 	s.observe(t.Time, t.Price)
 	now := time.Now().UTC()
 	var alerts []alert.Alert
-	var states []stateRow
+	var states []journal.Entry
 	for _, re := range s.rules {
 		res := re.rule.Cond.Evaluate(env{s}, re.state)
 		if res.Fired {
@@ -265,23 +266,11 @@ func (e *Engine) evaluate(s *symbol, t market.Tick, allStates bool) ([]alert.Ale
 			})
 		}
 		if res.Changed || allStates {
-			states = append(states, stateRow{key: stateKey{re.rule.ID, s.Name}, state: cloneState(re.state)})
+			states = append(states, journal.Entry{Key: journal.Key{Rule: re.rule.ID, Symbol: s.Name}, State: journal.Clone(re.state)})
 		}
 	}
 	e.alerts.Add(int64(len(alerts)))
 	return alerts, states
-}
-
-func cloneState(st *condition.State) condition.State {
-	c := condition.State{Active: st.Active, Gen: st.Gen}
-	if len(st.Prev) > 0 {
-		c.Prev = make(map[int]*condition.Pair, len(st.Prev))
-		for k, v := range st.Prev {
-			p := *v
-			c.Prev[k] = &p
-		}
-	}
-	return c
 }
 
 // Eval applies a batch of eval ticks: all or nothing. It returns after every tick
@@ -334,7 +323,7 @@ func (e *Engine) Eval(ctx context.Context, ticks []market.Tick) error {
 func (e *Engine) applyEval(ctx context.Context, sh *shard, ticks []market.Tick) error {
 	start := time.Now()
 	var alerts []alert.Alert
-	states := map[stateKey]stateRow{}
+	states := map[journal.Key]journal.Entry{}
 	touched := map[string]*symbol{}
 	for _, t := range ticks {
 		s := sh.symbol(t.Symbol)
@@ -342,10 +331,10 @@ func (e *Engine) applyEval(ctx context.Context, sh *shard, ticks []market.Tick) 
 		a, st := e.evaluate(s, t, true)
 		alerts = append(alerts, a...)
 		for _, row := range st {
-			states[row.key] = row
+			states[row.Key] = row
 		}
 	}
-	rows := make([]stateRow, 0, len(states))
+	rows := make([]journal.Entry, 0, len(states))
 	for _, r := range states {
 		rows = append(rows, r)
 	}

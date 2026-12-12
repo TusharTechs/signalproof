@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"signalproof/app/alert"
+	"signalproof/app/journal"
 	"signalproof/app/market"
 	"signalproof/app/rule"
 	"signalproof/app/store"
@@ -46,18 +47,14 @@ func newHarness(t *testing.T, path string) *harness {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	e := New(NewRepository(db), noWarm{}, noSubs{}, log)
+	e := New(NewRepository(db, journal.New(db)), noWarm{}, noSubs{}, log)
 	if err := e.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	rs := rule.NewService(rule.NewRepository(db))
 	rs.Watch(e)
-	all, err := rs.All(ctx)
-	if err != nil {
+	if _, err := rs.Activate(ctx); err != nil {
 		t.Fatal(err)
-	}
-	for _, r := range all {
-		e.RuleAdded(r)
 	}
 	h := &harness{t: t, db: db, path: path, engine: e, rules: rs, cancel: cancel}
 	t.Cleanup(h.close)
