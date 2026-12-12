@@ -54,7 +54,7 @@ after kill -9: restart 3/3 · Level 3 (Restart): pass, 15/15
 ```bash
 cp .env.example .env               # put TWELVEDATA_API_KEY in it
 go run . serve                     # http://localhost:8080
-go test -race ./...                # 50 tests, 82% statement coverage across app/ (see "Tests" below)
+go test -race ./...                # 57 tests, 81% statement coverage across app/ (see "Tests" below)
 go run . verify-indicators         # level 4: engine indicators vs the API
 go run . loadtest --url http://localhost:8080 --users 1000 --rules 30 --symbols 2000
 ```
@@ -175,6 +175,10 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
 - Any operand that uses `interval: "1day"` or a `field` makes a rule **daily**; otherwise it is a **stream** rule.
   Mixing 1day with intraday intervals is a `400`. Supported stream intervals: 1min, 5min, 15min, 30min, 1h, 2h,
   4h; anything else is a `400` with the list.
+- A `1day` indicator can be any of the API's 102 enabled indicators. Name, `output` and parameters are checked
+  when the rule is created against the API's own catalogue (`GET /technical_indicators`, embedded), so a typo is a
+  `400` with a suggestion (`indicator "rsii" is not a Twelve Data indicator, did you mean "rsi"?`), not a rule that
+  never fires.
 - Multi-output indicators take an optional `"output"`: `macd` / `macd_signal` / `macd_hist`,
   `upper_band` / `middle_band` / `lower_band` (defaults: `macd`, `upper_band`).
 - `field` reads `endpoint.path` from that endpoint's JSON; numbers index arrays. A missing path is unknown, and every
@@ -196,13 +200,20 @@ loses the race for credits (e.g. thousands of series right after a restart) retr
 ## Tests
 
 `go test -race ./...` runs offline in about 10 seconds; CI runs it with `gofmt` and `go vet` on every push.
-Coverage across `app/` (`go test -coverpkg=./app/... ./...`) is 82%.
+Coverage across `app/` (`go test -coverpkg=./app/... ./app/...`) is 81%.
+
+**Checked against an independent model.** `TestEngineMatchesAReferenceModel` feeds random rules (`all`/`any` nested
+to depth 4, all six operators) and random `EVAL:` ticks (integer prices, so ties are common; equal timestamps) to
+the engine and to a 60-line model written from the task's rules, with a `kill -9` halfway and half the rules added
+after it. The alerts must be identical: same rule, symbol and `triggered_at`, nothing missing, extra or repeated.
+Six seeds, about 5,000 alerts per run. The same check over HTTP against a live server (12 seeds, about 17,000 alerts,
+three with a real `kill -9`) also matched exactly.
 
 | Package | What the tests prove |
 | --- | --- |
 | `condition` | firing on the edge, crossings, no short-circuit in `all`/`any`, unknown values, every validation path, news rules |
-| `indicator` | each stream indicator against a reference implementation; spec parsing and stream validation messages |
-| `stream` | exactly once across simulated `kill -9`; crossing state across restart; all-or-nothing eval requests; indicators on closed candles; live warm-up, subscription and arrival-time `triggered_at`; candle corrections; fail-stop |
+| `indicator` | each stream indicator against a reference implementation; spec parsing and stream validation messages; daily indicators checked against the API's catalogue |
+| `stream` | identical alerts to an independent reference model over random rules and ticks, across a simulated `kill -9`; exactly once across simulated `kill -9`; crossing state across restart; all-or-nothing eval requests; indicators on closed candles; live warm-up, subscription and arrival-time `triggered_at`; candle corrections; fail-stop |
 | `daily` | all 16 public daily and fundamentals cases offline from recorded candles; the backtest endpoint and its errors; the live worker fires once and shares credits |
 | `news` | once per headline, the filter, one poll shared by all rules, no repeats after restart |
 | `market` | REST error mapping, 429s waited out, key redaction, the credit budget under a 600-request burst, budget isolation, the WebSocket session (reconnect, resubscribe, refused symbols) |
