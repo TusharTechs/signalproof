@@ -247,3 +247,17 @@ func TestTickTimeRefinesMinuteStamps(t *testing.T) {
 		t.Errorf("EVAL: tick time = %s, want its own timestamp", got)
 	}
 }
+
+func TestFailedCommitStopsTheEngine(t *testing.T) {
+	h := newHarness(t, filepath.Join(t.TempDir(), "t.db"))
+	h.rule("u1", `{"symbols":["EVAL:F"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`)
+	var stopped error
+	h.engine.failStop = func(err error) { stopped = err }
+	_ = h.db.Close() // the disk goes away
+	if err := h.engine.Eval(context.Background(), []market.Tick{tick("EVAL:F", 1, 0)}); err == nil {
+		t.Fatal("eval succeeded without a database")
+	}
+	if stopped == nil {
+		t.Fatal("a failed commit must stop the engine so it restarts from the last commit")
+	}
+}

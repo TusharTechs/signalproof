@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"os"
 	"runtime"
 	"sort"
 	"sync"
@@ -65,12 +66,21 @@ type Engine struct {
 
 	liveTicks, evalTicks, alerts, pairs atomic.Int64
 	lat                                 latency
+
+	// failStop is called when a commit fails. Rule state in memory is then ahead of
+	// the database, so the process exits and restarts from the last commit (systemd
+	// brings it back in ~200 ms) instead of running on with state that is not on disk.
+	failStop func(error)
 }
 
 // New builds an engine; call Start before use.
 func New(repo *Repository, warmer Warmer, subs Subscriber, log *slog.Logger) *Engine {
 	n := runtime.NumCPU()
 	e := &Engine{repo: repo, warmer: warmer, subs: subs, log: log, warming: map[string]bool{}}
+	e.failStop = func(err error) {
+		log.Error("commit failed, exiting to restart from the last commit", "err", err)
+		os.Exit(1)
+	}
 	for range n {
 		e.shards = append(e.shards, &shard{in: make(chan func(), 4096), symbols: map[string]*symbol{}})
 	}
@@ -278,8 +288,8 @@ func (e *Engine) Live(t market.Tick) {
 		e.liveTicks.Add(1)
 		alerts, states := e.evaluate(s, t, false)
 		if len(alerts) > 0 || len(states) > 0 {
-			if err := e.repo.Commit(e.ctx, alerts, states, nil); err != nil {
-				e.log.Error("commit live alerts", "symbol", t.Symbol, "err", err)
+			if err := e.repo.Commit(context.WithoutCancel(e.ctx), alerts, states, nil); err != nil {
+				e.commitFailed(fmt.Errorf("commit live alerts for %s: %w", t.Symbol, err))
 			}
 		}
 		e.lat.add(time.Since(received))
@@ -403,11 +413,21 @@ func (e *Engine) applyEval(ctx context.Context, sh *shard, ticks []market.Tick) 
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].TriggeredAt.Before(alerts[j].TriggeredAt) })
 	// Ticks are already applied in memory: finish the write even if the client leaves.
 	if err := e.repo.Commit(context.WithoutCancel(ctx), alerts, rows, syms); err != nil {
-		return fmt.Errorf("commit eval ticks: %w", err)
+		err = fmt.Errorf("commit eval ticks: %w", err)
+		e.commitFailed(err)
+		return err
 	}
 	e.evalTicks.Add(int64(len(ticks)))
 	e.lat.add(time.Since(start) / time.Duration(max(len(ticks), 1)))
 	return nil
+}
+
+func (e *Engine) commitFailed(err error) {
+	if e.ctx.Err() != nil {
+		e.log.Warn("commit during shutdown failed", "err", err)
+		return
+	}
+	e.failStop(err)
 }
 
 func (e *Engine) lastTS(sym string) time.Time {
